@@ -1,23 +1,24 @@
-# Sistema (Next.js). Rastro e WhatsApp têm os próprios Dockerfiles em servicos/.
+# Garimpo na Vertra Cloud: sistema (Next.js) + WhatsApp por QR code no mesmo contêiner.
+# Na Vertra, /app é o disco persistente e esconde o que a imagem tiver lá:
+# por isso o código fica em /srv/garimpo e só os dados ficam em /app.
 FROM node:22-bookworm-slim AS base
-WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build
-COPY package.json package-lock.json ./
+WORKDIR /srv/garimpo
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-COPY prisma.config.ts ./
 COPY scripts ./scripts
-RUN npm ci
+RUN npm ci --no-audit --no-fund
+COPY servicos/whatsapp/package.json servicos/whatsapp/package-lock.json ./servicos/whatsapp/
+RUN npm ci --prefix servicos/whatsapp --no-audit --no-fund
 COPY . .
-ARG DATABASE_URL=file:./dados/garimpo.db
-ENV DATABASE_URL=$DATABASE_URL
-RUN npm run build
+RUN npm run build && rm -rf .next/cache dados && ln -s /app/dados dados
 
-FROM node:22-bookworm-slim
-WORKDIR /app
-ENV NODE_ENV=production
-COPY --from=build /app ./
+FROM base
+WORKDIR /srv/garimpo
+ENV NODE_ENV=production PORT=3000
+COPY --from=build /srv/garimpo ./
 EXPOSE 3000
-# Aplica as tabelas (idempotente) e sobe.
-CMD ["sh", "-c", "node scripts/db.mjs && npx next start -p 3000"]
+CMD ["node", "scripts/vertra.mjs"]

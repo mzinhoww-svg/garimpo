@@ -134,6 +134,10 @@ npm run setup          # só para gerar o .env com os tokens
 docker compose up -d
 ```
 
+### Vertra Cloud
+
+O `Dockerfile` da raiz já serve para a Vertra (plano Pro ou maior): sistema e WhatsApp por QR code no mesmo app, em 512 MB. Crie a imagem a partir deste repositório, depois um app web na porta 3000 com `APP_SECRET`, `WHATSAPP_TOKEN` (aleatórios) e `APP_URL` (o endereço do app). Banco e sessão do WhatsApp ficam no disco persistente, em `/app`. O Rastro e a voz local ficam de fora: rode-os em outra máquina e informe o endereço em **Conexões**.
+
 ### Vercel
 
 1. Crie um banco no Supabase e copie a URI.
