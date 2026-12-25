@@ -6,10 +6,14 @@
  *   /app/dados      banco SQLite e mídia (a pasta dados/ do projeto é um link para cá)
  *   /app/whatsapp   sessão do WhatsApp (.sessao/)
  *
+ * A Vertra roda o contêiner com um usuário comum: o código em /srv é só leitura, e gravar é só em
+ * /app e /tmp. Por isso o cliente do Prisma já vem pronto da imagem e aqui só se aplicam as tabelas.
+ *
  * O WhatsApp só sobe aqui com WHATSAPP_TOKEN definido e sem WHATSAPP_URL (que aponta para outro).
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const RAIZ = process.cwd();
@@ -19,7 +23,16 @@ const PASTA_WHATSAPP = path.join(DISCO, "whatsapp");
 
 mkdirSync(path.join(DISCO, "dados"), { recursive: true });
 mkdirSync(PASTA_WHATSAPP, { recursive: true });
-execFileSync(process.execPath, ["scripts/db.mjs", "--se-preciso"], { stdio: "inherit" });
+mkdirSync("/tmp/garimpo-cache", { recursive: true }); // .next/cache aponta para cá
+
+// Aplica as tabelas só quando o schema ou o endereço do banco mudou.
+process.env.DATABASE_URL ||= "file:./dados/garimpo.db";
+const marca = path.join(DISCO, "dados", ".banco-vertra");
+const assinatura = createHash("sha256").update(process.env.DATABASE_URL).update(readFileSync("prisma/schema.prisma")).digest("hex");
+if (!existsSync(marca) || readFileSync(marca, "utf8") !== assinatura) {
+  execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push"], { stdio: "inherit", env: { ...process.env, HOME: "/tmp" } });
+  writeFileSync(marca, assinatura);
+}
 
 let parando = false;
 const filhos = new Map();

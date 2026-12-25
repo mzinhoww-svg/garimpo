@@ -14,11 +14,12 @@ RUN npm ci --no-audit --no-fund
 COPY servicos/whatsapp/package.json servicos/whatsapp/package-lock.json ./servicos/whatsapp/
 RUN npm ci --prefix servicos/whatsapp --no-audit --no-fund
 COPY . .
-RUN npm run build && rm -rf .next/cache dados && ln -s /app/dados dados
+# O contêiner roda com um usuário comum: tudo que grava em tempo de execução aponta para /app ou /tmp.
+RUN npm run build && rm -rf .next/cache dados && ln -s /app/dados dados && ln -s /tmp/garimpo-cache .next/cache
 
 FROM base
 WORKDIR /srv/garimpo
-ENV NODE_ENV=production PORT=3000
+ENV NODE_ENV=production PORT=3000 HOME=/tmp
 COPY --from=build /srv/garimpo ./
 EXPOSE 3000
 CMD ["node", "scripts/vertra.mjs"]
