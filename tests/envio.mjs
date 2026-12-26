@@ -3,6 +3,7 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
+ *   PARTE=envio ou PARTE=robo roda só metade (as duas podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -15,7 +16,8 @@ import path from "node:path";
 
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
-const [APP, WA, IA] = [3911, 3912, 3913];
+const PARTE = process.env.PARTE ?? "";
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,6 +25,7 @@ const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
 // ------------------------------------------------------------ WhatsApp e IA de mentira
 const saiu = [];
 let modo = "normal";
+let pedidosIa = [];
 let resposta = { acao: "responder", mensagem: "Oi! Claro, te explico." };
 const ler = async (q) => { let b = ""; for await (const p of q) b += p; return b ? JSON.parse(b) : {}; };
 const json = (r, o, s = 200) => { r.writeHead(s, { "content-type": "application/json" }); r.end(JSON.stringify(o)); };
@@ -40,11 +43,12 @@ const wa = http.createServer(async (q, r) => {
   json(r, {}, 404);
 }).listen(WA);
 const ia = http.createServer(async (q, r) => {
-  await ler(q);
-  json(r, { choices: [{ message: { content: JSON.stringify(resposta) }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  pedidosIa.push(JSON.stringify(await ler(q)));
+  const d = typeof resposta === "function" ? resposta() : resposta;
+  json(r, { choices: [{ message: { content: JSON.stringify(d) }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
 }).listen(IA);
 
-const env = { ...process.env, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production" };
+const env = { ...process.env, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
 execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push"], { env, stdio: "ignore" });
 const db = new (createRequire(import.meta.url)("better-sqlite3"))(BANCO);
 db.prepare("insert into ChaveApi(id,nome,prefixo,hash,ativa,chamadas,criadoEm) values('k','teste','gar_chave',?,1,0,?)").run(createHash("sha256").update(CHAVE).digest("hex"), new Date().toISOString());
@@ -75,7 +79,9 @@ const avisos = () => saiu.filter((s) => s.para === DONO);
 const ate = async (f, ms = 12_000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (await f()) return true; await dorme(150); } return false; };
 
 let falhas = 0;
+let parte = "envio";
 const prova = async (nome, f) => {
+  if (PARTE && PARTE !== parte) return;
   try { await f(); console.log(`✓ ${nome}`); } catch (e) { falhas++; console.log(`✗ ${nome}\n  ${e.message}`); }
 };
 
@@ -202,6 +208,108 @@ try {
     assert.ok(await ate(() => parada(n)), "não parou");
     assert.equal((await enviar(n)).erro, "pediu_parar");
   });
+
+  // ---------------------------------------------------------------- respostas automáticas
+  parte = "robo";
+  await api("PUT", "/travas", { id: "espacamento", ligado: false });
+  await api("PUT", "/travas", { id: "limiteDia", valor: 500 });
+  const MENU = "Olá! Bem-vindo ao nosso atendimento. Digite 1 para agendar ou 2 para falar com o financeiro.";
+  const RECESSO = "Olá! Agradecemos o contato. Informamos que estaremos em recesso de 21/12/2026 a 10/01/2027. Durante esse período não haverá atendimento. Retornaremos em breve. Desejamos boas festas!";
+  const para = (n) => saiu.filter((s) => s.para === n.whatsapp).map((s) => s.texto);
+  const ficha = async (n) => (await api("GET", `/negocios/${n.id}`)).negocio;
+  // Mesmo formato de data que o Prisma grava no SQLite.
+  const noBanco = (atrasMs) => new Date(Date.now() - atrasMs).toISOString().replace("Z", "+00:00");
+  const venceu = (n) => db.prepare("update Negocio set retomarEm=? where id=?").run(noBanco(60_000), n.id);
+  const daqui = (dias) => new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10);
+  const contatado = async () => { const n = await novo(); assert.equal((await enviar(n)).status, 200); return n; };
+  await prova("menu automático: a IA responde a opção uma vez e para quando o robô repete", async () => {
+    resposta = { acao: "responder", mensagem: "2" };
+    const n = await contatado();
+    const antes = avisos().length;
+    pedidosIa = [];
+    await chega(n.whatsapp, MENU);
+    assert.ok(await ate(() => para(n).includes("2")), "não respondeu o menu");
+    assert.match(pedidosIa.at(-1), /ATENDIMENTO AUTOMÁTICO/);
+    assert.equal((await ficha(n)).etapa, "CONTATADO", "robô não é resposta de gente");
+    await chega(n.whatsapp, MENU);
+    await dorme(5000);
+    assert.equal(para(n).length, 2, "respondeu de novo ao mesmo menu");
+    assert.equal(avisos().length, antes, "robô não é motivo para chamar o dono");
+  });
+  await prova("robô que muda o texto toda vez: no máximo 3 tentativas", async () => {
+    const n = await contatado();
+    for (const parte of ["vendas", "compras", "entregas", "trocas", "cursos"]) {
+      await chega(n.whatsapp, `Olá! Setor de ${parte}. Digite 1 para continuar ou 2 para voltar ao menu.`);
+      await dorme(4500);
+    }
+    assert.equal(para(n).length, 4);
+  });
+  await prova("avisos seguidos do robô recebem uma resposta só", async () => {
+    const n = await contatado();
+    await chega(n.whatsapp, MENU);
+    await chega(n.whatsapp, "Nosso horário de atendimento é de segunda a sexta. Retornaremos em breve.");
+    await chega(n.whatsapp, "[vídeo]");
+    await dorme(5000);
+    assert.equal(para(n).length, 2);
+    assert.equal((await ficha(n)).etapa, "CONTATADO");
+  });
+  await prova("recesso: deixa recado, marca a volta e retoma no dia, mesmo se o aviso se repetiu", async () => {
+    resposta = { acao: "retomar", em: daqui(12), mensagem: "Combinado, volto a falar depois do recesso." };
+    const n = await contatado();
+    await chega(n.whatsapp, RECESSO);
+    assert.ok(await ate(() => para(n).length === 2), "não deixou recado");
+    const em = (await ficha(n)).retomarEm;
+    assert.ok(new Date(em) > new Date(Date.now() + 10 * 86_400_000), String(em));
+    await chega(n.whatsapp, RECESSO);
+    await dorme(4500);
+    assert.equal(para(n).length, 2, "respondeu ao aviso repetido");
+    assert.equal((await ficha(n)).retomarEm, em, "perdeu a data");
+    resposta = { acao: "responder", mensagem: "Oi! Voltaram do recesso?" };
+    venceu(n);
+    assert.ok(await ate(() => para(n).length === 3), "não retomou");
+    await dorme(2500);
+    assert.equal(para(n).length, 3, "retomou mais de uma vez");
+    assert.equal((await ficha(n)).retomarEm, null);
+  });
+  await prova("quem respondeu, parou ou foi descartado não é retomado", async () => {
+    const [gente, parou, fora] = [await contatado(), await contatado(), await contatado()];
+    for (const n of [gente, parou, fora]) assert.equal((await api("PATCH", `/negocios/${n.id}`, { retomarEm: daqui(12) })).status, 200);
+    resposta = { acao: "aguardar" };
+    // Resposta em menos de 10 s conta como robô: a nossa mensagem precisa ser mais antiga.
+    db.prepare("update Evento set criadoEm=? where negocioId=? and tipo='MENSAGEM_ENVIADA'").run(noBanco(60_000), gente.id);
+    await chega(gente.whatsapp, "oi, já voltei, pode mandar");
+    assert.equal((await ficha(gente)).retomarEm, null);
+    await chega(parou.whatsapp, "me tira dessa lista");
+    await api("POST", `/negocios/${fora.id}/etapa`, { etapa: "DESCARTADO", motivo: "outro" });
+    await dorme(4500); // a IA lê a mensagem da pessoa e decide aguardar
+    resposta = { acao: "responder", mensagem: "Oi de novo" };
+    venceu(parou); venceu(fora);
+    await dorme(3500);
+    assert.deepEqual([gente, parou, fora].map((n) => para(n).length), [1, 1, 1]);
+  });
+  await prova("retomada com os envios pausados espera, sem gastar a IA", async () => {
+    const n = await contatado();
+    await api("PUT", "/conversas/travas", { pausado: true });
+    pedidosIa = [];
+    venceu(n);
+    assert.ok(await ate(async () => new Date((await ficha(n)).retomarEm) > new Date(Date.now() + 20 * 60_000)), "não adiou");
+    assert.equal(para(n).length, 1);
+    assert.equal(pedidosIa.length, 0);
+    await api("PUT", "/conversas/travas", { pausado: false });
+    venceu(n);
+    assert.ok(await ate(() => para(n).length === 2), "não retomou depois de liberar");
+  });
+  await prova("com a IA desligada, resposta automática não gera envio nem aviso", async () => {
+    await api("PUT", "/conversas/ia", { modo: "desligado" });
+    const n = await contatado();
+    const antes = avisos().length;
+    await chega(n.whatsapp, MENU);
+    await dorme(4500);
+    assert.equal(para(n).length, 1);
+    assert.equal(avisos().length, antes);
+    await api("PUT", "/conversas/ia", { modo: "automatico" });
+  });
+  parte = "envio";
   await prova("aviso que não saiu antes de um reinício sai depois", async () => {
     modo = "desconectado";
     const antes = avisos().length;

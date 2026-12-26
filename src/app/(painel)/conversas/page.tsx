@@ -391,6 +391,7 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
                     <span className="num">{numeroLegivel(conversa.whatsapp)}</span>
                     <SeloEtapa etapa={conversa.etapa} nome={NOME_ETAPA[conversa.etapa as Etapa] ?? conversa.etapa} />
                     {conversa.respostaAutomatica && <span className="text-[var(--wa-auto)]">tem robô de atendimento</span>}
+                    {conversa.retomarEm && <span>IA volta a falar em {conversa.retomarEm.toLocaleDateString("pt-BR", { timeZone: process.env.TZ_NEGOCIO || "America/Sao_Paulo" })}</span>}
                   </p>
                 </div>
                 <form action={pausarConversa.bind(null, conversa.id, !conversa.conversaPausada)}>

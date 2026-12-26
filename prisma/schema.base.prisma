@@ -73,6 +73,8 @@ model Negocio {
   respostaAutomatica Boolean   @default(false)
   conversaPausada    Boolean   @default(false)
   contatadoEm        DateTime?
+  /// Quando a IA volta a falar com quem só mandou resposta automática (ex.: fim do recesso).
+  retomarEm          DateTime?
   criadoEm           DateTime  @default(now())
   atualizadoEm       DateTime  @updatedAt
   eventos            Evento[]
