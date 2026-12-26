@@ -54,6 +54,7 @@ type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string
 /**
  * A conversa com o robô ainda tem saída? `falas` vem da mais nova para a mais antiga.
  * `retomada`: chegou o dia marcado, então o aviso repetido de antes não conta.
+ * Fica de fora se outra pessoa ou agente já respondeu nesta conversa: quem assumiu continua.
  * Para no limite de tentativas, ou quando o robô repete, depois de uma mensagem nossa, o que já tinha dito.
  */
 export function podeContornar(falas: Fala[], retomada = false): boolean {
@@ -62,10 +63,12 @@ export function podeContornar(falas: Fala[], retomada = false): boolean {
   const trecho = desdeGente < 0 ? falas : falas.slice(0, desdeGente);
   if (trecho.filter((f) => f.nossa && f.porIa).length >= TENTATIVAS_ROBO) return false;
   if (retomada) return true;
-  const ultima = trecho.find((f) => !f.nossa);
-  const nossa = trecho.findIndex((f) => f.nossa && f.porIa);
-  if (!ultima || nossa < 0 || trecho.indexOf(ultima) > nossa) return true;
-  return !trecho.slice(nossa + 1).some((f) => !f.nossa && limpo(f.texto) === limpo(ultima.texto));
+  const assumiu = falas.findIndex((f) => f.nossa && !f.porIa);
+  if (assumiu >= 0 && falas.slice(assumiu + 1).some((f) => !f.nossa)) return false;
+  const ultima = falas.find((f) => !f.nossa);
+  const nossa = falas.findIndex((f) => f.nossa);
+  if (!ultima || nossa < 0 || falas.indexOf(ultima) > nossa) return true;
+  return !falas.slice(nossa + 1).some((f) => !f.nossa && limpo(f.texto) === limpo(ultima.texto));
 }
 
 /** "2027-01-05" → esse dia entre 10h e 11h30 (sábado e domingo vão para segunda). null = data que não serve. */

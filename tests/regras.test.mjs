@@ -60,7 +60,10 @@ test("contornar o robô: no máximo 3 tentativas, e para quando ele repete o mes
   assert.equal(podeContornar([robo("Escolha o setor"), ia, robo("Digite 1 ou 2"), abertura]), true);
   assert.equal(podeContornar([robo("Protocolo 124. Digite 1 ou 2"), ia, robo("Protocolo 123. Digite 1 ou 2"), abertura]), false);
   assert.equal(podeContornar([robo("d"), ia, robo("c"), ia, robo("b"), ia, robo("a"), abertura]), false);
-  assert.equal(podeContornar([robo("d"), abertura, gente, ia, ia, ia, abertura]), true, "conversa com gente zera a conta");
+  assert.equal(podeContornar([robo("d"), ia, gente, ia, ia, ia, abertura]), true, "conversa com gente zera a conta");
+  const recado = { nossa: true, automatica: false, porIa: false, texto: "Volto a falar em janeiro" };
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), recado, robo("Em recesso"), abertura]), false, "outro já assumiu a conversa");
+  assert.equal(podeContornar([robo("Em recesso"), { ...robo("Em recesso"), automatica: false }, recado, robo("Em recesso"), abertura]), false, "aviso antigo gravado como gente");
   assert.equal(podeContornar([robo("Em recesso"), ia, robo("Em recesso"), abertura], true), true, "no dia marcado, o aviso repetido não impede");
   assert.equal(podeContornar([ia, ia, ia, robo("Em recesso"), abertura], true), false);
 });

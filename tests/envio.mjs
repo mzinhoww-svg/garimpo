@@ -271,6 +271,25 @@ try {
     assert.equal(para(n).length, 3, "retomou mais de uma vez");
     assert.equal((await ficha(n)).retomarEm, null);
   });
+  await prova("conversa que outro assumiu: aviso repetido é automático, sem resposta da IA nem volta marcada", async () => {
+    resposta = { acao: "retomar", em: daqui(12), mensagem: "Volto depois." };
+    const FERIAS = "Oi! Estou de férias e volto a ler as mensagens em janeiro, obrigada pela paciência de todos.";
+    const n = await contatado();
+    await chega(n.whatsapp, FERIAS); // automática pelo tempo: chegou em menos de 10 s
+    const recado = await api("POST", "/conversas/enviar", { negocioId: n.id, texto: "Volto a falar em janeiro" });
+    assert.equal(recado.status, 200);
+    await dorme(4500);
+    // Passa um minuto: as três mensagens ficam mais antigas, na mesma ordem.
+    for (const e of db.prepare("select id, criadoEm from Evento where negocioId=?").all(n.id))
+      db.prepare("update Evento set criadoEm=? where id=?").run(noBanco(Date.now() - new Date(e.criadoEm).getTime() + 60_000), e.id);
+    await chega(n.whatsapp, FERIAS);
+    await dorme(4500);
+    const r = await api("GET", `/negocios/${n.id}`);
+    assert.deepEqual(r.conversa.filter((c) => c.de === "eles").map((c) => c.automatica), [true, true]);
+    assert.equal(r.negocio.etapa, "CONTATADO");
+    assert.equal(r.negocio.retomarEm, null);
+    assert.equal(para(n).length, 2);
+  });
   await prova("quem respondeu, parou ou foi descartado não é retomado", async () => {
     const [gente, parou, fora] = [await contatado(), await contatado(), await contatado()];
     for (const n of [gente, parou, fora]) assert.equal((await api("PATCH", `/negocios/${n.id}`, { retomarEm: daqui(12) })).status, 200);

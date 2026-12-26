@@ -329,16 +329,18 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
     return "gravada";
   }
 
-  const [anteriores, nossa, antes] = await Promise.all([
+  const [anteriores, nossa, antes, repetido] = await Promise.all([
     db.evento.count({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" } }),
     db.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true } }),
     db.evento.findFirst({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, automatica: true } }),
+    // O mesmo aviso, palavra por palavra, continua automático, demore quanto demorar. Texto curto ("oi") não serve de prova.
+    m.texto.length >= 40 ? db.evento.findFirst({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA", automatica: true, texto: m.texto }, select: { id: true } }) : null,
   ]);
   // Vídeo ou imagem sem texto logo depois do aviso automático faz parte dele.
   const anexoDoRobo = !!antes?.automatica && /^\[[^\]]+\]$/.test(m.texto) && quando.getTime() - antes.criadoEm.getTime() < 10_000;
   // Um "sair" digitado rápido continua sendo um pedido, não uma resposta de robô.
   const pedido = pareceAutomatica(texto) ? null : pedidoExplicito(texto);
-  const automatica = !audio && !pedido && (anexoDoRobo || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
+  const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
   const evento = await db.$transaction(async (tx) => {
     const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quando, ...midia }, tx);
