@@ -2,6 +2,8 @@ import "server-only";
 
 import { after } from "next/server";
 
+import { avisarDono, type CodigoAviso } from "@/lib/avisos";
+import { bloquearContato, TEXTO_PARAR } from "@/lib/bloqueios";
 import { configGeral } from "@/lib/config";
 import { EnvioBloqueado, enviarMensagem } from "@/lib/conversa";
 import { db } from "@/lib/db";
@@ -22,7 +24,7 @@ import { lerAgente } from "@/lib/ia/config";
  * Nunca responde resposta automática, conversa parada ou quem pediu humano.
  */
 
-type Decisao = { acao: "responder" | "aguardar" | "humano"; mensagem?: string; nota?: string };
+type Decisao = { acao: "responder" | "aguardar" | "humano" | "parar"; mensagem?: string; nota?: string };
 
 const pendentes = new Set<string>();
 const dorme = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -31,11 +33,14 @@ const dorme = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function agendarResposta(negocioId: string, eventoId: string, veioDeAudio: boolean) {
   const tarefa = async () => {
     const cfg = await lerAgente();
-    if (cfg.modo === "desligado" || !(await iaLigada())) return;
+    if (cfg.modo === "desligado" || !(await iaLigada())) return avisarDono(negocioId, "ia_desligada", "Respondeu, e a IA está desligada. Responda você.");
     const { lerTravas } = await import("@/lib/travas");
     const seg = (await lerTravas()).iaAtraso.ligado ? cfg.atrasoMinSeg + Math.random() * Math.max(0, cfg.atrasoMaxSeg - cfg.atrasoMinSeg) : 3;
     await dorme(seg * 1000);
-    await responderAgora(negocioId, { eventoId, veioDeAudio }).catch((e) => console.error("[ia]", e instanceof Error ? e.message : e));
+    await responderAgora(negocioId, { eventoId, veioDeAudio }).catch(async (e) => {
+      console.error("[ia]", e instanceof Error ? e.message : e);
+      await avisarDono(negocioId, "ia_parou", "A IA falhou ao responder. Responda você.");
+    });
   };
   try {
     after(tarefa);
@@ -133,10 +138,18 @@ async function responder(negocioId: string, o: { eventoId?: string; veioDeAudio?
       pedido += `\n\nSua resposta anterior não era um JSON válido. Responda SÓ o JSON.`;
       continue;
     }
+    if (d.acao === "parar") {
+      if (o.forcarRascunho) return { feito: "humano", mensagem: "O contato pediu para não receber mais mensagens." };
+      const pedido = n.eventos.find((e) => e.tipo === "RESPOSTA_RECEBIDA");
+      await bloquearContato({ whatsapp: n.whatsapp, jid: n.whatsappJid }, "ia", pedido?.texto ?? null);
+      await db.negocio.update({ where: { id: negocioId }, data: { conversaPausada: true } });
+      await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: TEXTO_PARAR });
+      return { feito: "ignorado", mensagem: TEXTO_PARAR };
+    }
     if (d.acao === "humano") {
       if (o.forcarRascunho) return { feito: "humano", mensagem: d.nota ?? "A IA acha que é melhor uma pessoa responder." };
       await db.negocio.update({ where: { id: negocioId }, data: { conversaPausada: true } });
-      return nota(negocioId, `IA passou para você: ${d.nota ?? "melhor uma pessoa responder."} Conversa parada.`, "humano");
+      return nota(negocioId, `IA passou para você: ${d.nota ?? "melhor uma pessoa responder."} Conversa parada.`, "humano", "passou_para_voce");
     }
     if (d.acao === "aguardar" || !d.mensagem?.trim()) {
       if (o.forcarRascunho) return { feito: "aguardar", mensagem: d.nota ?? "A IA acha melhor esperar o lead." };
@@ -157,6 +170,8 @@ async function responder(negocioId: string, o: { eventoId?: string; veioDeAudio?
       const env = await enviarMensagem(negocioId, texto, { agente: "IA", agenteNome: `IA · ${r.modelo}` }, { porIa: true, tokens, emAudio });
       return { feito: "enviada", mensagem: "Enviada pela IA.", texto, eventoId: env.eventoId };
     } catch (e) {
+      // Pediu para parar enquanto a IA escrevia, ou o envio pode ter saído: nada de rascunho para repetir.
+      if (e instanceof EnvioBloqueado && ["pediu_parar", "conversa_parada", "envio_incerto"].includes(e.motivo)) return { feito: "ignorado", mensagem: e.message };
       if (e instanceof EnvioBloqueado) return rascunho(negocioId, texto, tokens, `Não saiu: ${e.message}`);
       throw e;
     }
@@ -168,11 +183,13 @@ async function responder(negocioId: string, o: { eventoId?: string; veioDeAudio?
 async function rascunho(negocioId: string, texto: string, tokens: number, motivo: string): Promise<ResultadoIa> {
   await db.evento.deleteMany({ where: { negocioId, tipo: "RASCUNHO_IA" } });
   const e = await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "RASCUNHO_IA", texto, porIa: true, tokens, transcricao: motivo });
+  await avisarDono(negocioId, "aprovar", `A IA deixou uma resposta para você aprovar. ${motivo}`);
   return { feito: "rascunho", mensagem: motivo, texto, eventoId: e.id };
 }
 
-async function nota(negocioId: string, texto: string, feito: ResultadoIa["feito"] = "ignorado"): Promise<ResultadoIa> {
+async function nota(negocioId: string, texto: string, feito: ResultadoIa["feito"] = "ignorado", codigo: CodigoAviso = "ia_parou"): Promise<ResultadoIa> {
   await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto });
+  await avisarDono(negocioId, codigo, texto);
   return { feito, mensagem: texto };
 }
 
@@ -181,7 +198,7 @@ function lerDecisao(t: string): Decisao | null {
   if (!m) return null;
   try {
     const d = JSON.parse(m[0]) as Decisao;
-    if (!["responder", "aguardar", "humano"].includes(d.acao)) return null;
+    if (!["responder", "aguardar", "humano", "parar"].includes(d.acao)) return null;
     return d;
   } catch {
     return null;
@@ -215,6 +232,7 @@ ${regras.join("\n") || "- Mensagens de no máximo 3 linhas."}
 - Se o lead mandou áudio, você recebe a transcrição: responda ao que ele disse, sem comentar que era áudio.
 
 QUANDO NÃO RESPONDER
+- Pediu, com qualquer palavra, para não receber mais mensagens ou para sair da lista: acao "parar". Se só recusou a oferta com educação, não é "parar".
 - Pediu para falar com uma pessoa, ficou bravo, fez pergunta que você não sabe responder com segurança, ou quer fechar/pagar: acao "humano".
 - A última mensagem não pede resposta (ex.: "ok", "👍" depois de você já ter combinado algo): acao "aguardar".
 
@@ -224,5 +242,6 @@ ${manual || "(sem skills ativas)"}
 FORMATO DA RESPOSTA: só um JSON, nada antes ou depois:
 {"acao":"responder","mensagem":"texto que vai no WhatsApp"}
 {"acao":"aguardar","nota":"por que esperar"}
-{"acao":"humano","nota":"o que o dono precisa saber"}`;
+{"acao":"humano","nota":"o que o dono precisa saber"}
+{"acao":"parar"}`;
 }

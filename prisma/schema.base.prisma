@@ -386,3 +386,52 @@ model BuscaAchado {
   @@id([buscaId, achadoId])
   @@index([achadoId])
 }
+
+/// Quem pediu para não receber mais mensagens. Fica guardado mesmo se o
+/// negócio for apagado, e vale para todo envio, inclusive o feito à mão.
+model PediuParar {
+  /// Celular com 55, DDD e nono dígito; ou o JID, quando não há telefone.
+  chave    String   @id
+  /// conversa | ia | api | painel
+  origem   String
+  /// O que a pessoa escreveu, ou a observação de quem incluiu.
+  motivo   String?
+  criadoEm DateTime @default(now())
+
+  @@index([criadoEm])
+}
+
+/// Vaga reservada antes de cada envio: é o que faz as travas valerem também
+/// quando dois envios chegam juntos.
+model Envio {
+  id         String   @id @default(cuid())
+  /// Sem relação de propósito: a vaga conta no limite mesmo se o negócio for apagado.
+  negocioId  String
+  /// Conta no limite por dia (agente ou IA, não uma pessoa no painel).
+  automatico Boolean
+  primeira   Boolean
+  /// PENDENTE | ENVIADO | FALHOU (não saiu) | INCERTO (pode ter saído)
+  status     String   @default("PENDENTE")
+  erro       String?
+  criadoEm   DateTime @default(now())
+
+  @@index([negocioId, status])
+  @@index([status, criadoEm])
+}
+
+/// Aviso no WhatsApp pessoal do dono: alguém precisa dele.
+model Aviso {
+  id         String    @id @default(cuid())
+  negocioId  String?
+  codigo     String
+  texto      String
+  /// PENDENTE | ENVIADO | FALHOU
+  status     String    @default("PENDENTE")
+  tentativas Int       @default(0)
+  erro       String?
+  criadoEm   DateTime  @default(now())
+  enviadoEm  DateTime?
+
+  @@index([negocioId, criadoEm])
+  @@index([status, criadoEm])
+}

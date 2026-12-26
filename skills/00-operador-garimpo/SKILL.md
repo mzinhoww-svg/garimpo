@@ -32,7 +32,10 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 | `limite_diario` | Pare de enviar até amanhã. |
 | `espacamento` | Espere até `liberaEm` para a próxima primeira mensagem. Pode responder conversas em andamento. |
 | `lista_negra` | Reescreva sem os termos de `violacoes` e confira de novo. Nunca contorne. |
-| `conversa_parada` | A pessoa pediu para parar ou pediu um humano. Não envie nada. |
+| `pediu_parar` | O número pediu para não receber mensagens. Não envie nada, nem recadastre o negócio. |
+| `conversa_parada` | A pessoa pediu um humano, ficou em dúvida ou a conversa foi parada à mão. Não envie nada. |
+| `envio_incerto` | A mensagem pode ter saído. Não repita: peça ao dono para conferir no celular. |
+| `envio_em_andamento` | Já há uma mensagem saindo para este negócio. Espere. |
 | `sem_whatsapp` | Descarte com motivo `sem_whatsapp` ou ache outro contato. |
 | `desconectado` | O WhatsApp caiu. Avise o dono com uma nota e pare. |
 

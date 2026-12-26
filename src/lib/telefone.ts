@@ -19,6 +19,11 @@ export function variantes(raw: string | null | undefined): string[] {
   return [d];
 }
 
+/** Uma forma só para cada número (celular brasileiro sempre com o nono dígito). */
+export function chaveNumero(raw: string | null | undefined): string | null {
+  return variantes(raw).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
 export function mesmoNumero(a: string | null | undefined, lista: string[]): boolean {
   const alvo = new Set(variantes(a));
   return lista.some((n) => variantes(n).some((v) => alvo.has(v)));

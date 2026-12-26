@@ -3,6 +3,7 @@ import { OFERTA_PADRAO, type Oferta } from "@/lib/oferta";
 
 import { cifrar, decifrar } from "@/lib/cripto";
 import { GRUPOS, provedor, type GrupoId } from "@/lib/catalogo";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
 /**
@@ -15,16 +16,18 @@ import { db } from "@/lib/db";
 
 export type Valores = Record<string, string | boolean | string[]>;
 
-async function lerBruto(chave: string): Promise<string | null> {
-  return (await db.config.findUnique({ where: { chave } }))?.valor ?? null;
+type Cliente = Prisma.TransactionClient | typeof db;
+
+async function lerBruto(chave: string, c: Cliente = db): Promise<string | null> {
+  return (await c.config.findUnique({ where: { chave } }))?.valor ?? null;
 }
 
-async function gravar(chave: string, valor: string) {
-  await db.config.upsert({ where: { chave }, update: { valor }, create: { chave, valor } });
+async function gravar(chave: string, valor: string, c: Cliente = db) {
+  await c.config.upsert({ where: { chave }, update: { valor }, create: { chave, valor } });
 }
 
-async function lerJson<T>(chave: string, padrao: T): Promise<T> {
-  const v = await lerBruto(chave);
+async function lerJson<T>(chave: string, padrao: T, c: Cliente = db): Promise<T> {
+  const v = await lerBruto(chave, c);
   if (!v) return padrao;
   try {
     return { ...padrao, ...JSON.parse(v) };
@@ -157,10 +160,28 @@ export const CONVERSA_PADRAO: ConfigConversa = {
   proximoEnvioEm: null,
 };
 
-export const configConversa = () => lerJson("conversa", CONVERSA_PADRAO);
-export async function salvarConversa(c: Partial<ConfigConversa>) {
-  await gravar("conversa", JSON.stringify({ ...(await configConversa()), ...c }));
+export const configConversa = (c: Cliente = db) => lerJson("conversa", CONVERSA_PADRAO, c);
+export async function salvarConversa(c: Partial<ConfigConversa>, tx?: Prisma.TransactionClient) {
+  if (tx) return gravar("conversa", JSON.stringify({ ...(await configConversa(tx)), ...c }), tx);
+  // Mesma tranca do envio: mudar uma trava não apaga o horário que um envio acabou de marcar.
+  await db.$transaction(async (t) => {
+    await trancarEnvio(t);
+    await salvarConversa(c, t);
+  });
 }
+
+/**
+ * Uma reserva de envio por vez. Gravar esta linha segura as outras transações
+ * até esta terminar, no SQLite e no Postgres.
+ */
+export async function trancarEnvio(tx: Prisma.TransactionClient) {
+  await gravar("trancaEnvio", new Date().toISOString(), tx);
+}
+
+/** Aviso no WhatsApp pessoal do dono quando alguém precisa dele. */
+export type ConfigAvisos = { ligado: boolean; numero: string };
+export const configAvisos = () => lerJson<ConfigAvisos>("avisos", { ligado: false, numero: "" });
+export const salvarAvisos = async (c: Partial<ConfigAvisos>) => gravar("avisos", JSON.stringify({ ...(await configAvisos()), ...c }));
 
 // ---------------------------------------------------------------- geral
 
