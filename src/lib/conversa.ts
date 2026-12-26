@@ -233,6 +233,8 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
       tx,
     );
     await tx.negocio.updateMany({ where: { id: n.id, contatadoEm: null }, data: { contatadoEm: new Date() } });
+    // Uma pessoa ou um agente assumiu a conversa: a volta marcada pela IA não vale mais.
+    if (!opcoes.porIa) await tx.negocio.update({ where: { id: n.id }, data: { retomarEm: null } });
     await avancarEtapa(n.id, "CONTATADO", autor, tx);
     return e;
   });
@@ -320,26 +322,31 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   if (m.deMim) {
     await db.$transaction(async (tx) => {
       await registrarEvento({ negocioId: n.id, agente: "VOCE", tipo: "MENSAGEM_ENVIADA", texto: audio ? "[áudio]" : m.texto, externoId: m.id, criadoEm: quando, ...midia }, tx);
-      if (!n.whatsappJid) await tx.negocio.update({ where: { id: n.id }, data: jid });
+      await tx.negocio.update({ where: { id: n.id }, data: { ...jid, retomarEm: null } });
       await tx.negocio.updateMany({ where: { id: n.id, contatadoEm: null }, data: { contatadoEm: quando } });
       await avancarEtapa(n.id, "CONTATADO", { agente: "CONVERSA" }, tx);
     });
     return "gravada";
   }
 
-  const [anteriores, nossa] = await Promise.all([
+  const [anteriores, nossa, antes, repetido] = await Promise.all([
     db.evento.count({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" } }),
     db.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true } }),
+    db.evento.findFirst({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, automatica: true } }),
+    // O mesmo aviso, palavra por palavra, continua automático, demore quanto demorar. Texto curto ("oi") não serve de prova.
+    m.texto.length >= 40 ? db.evento.findFirst({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA", automatica: true, texto: m.texto }, select: { id: true } }) : null,
   ]);
+  // Vídeo ou imagem sem texto logo depois do aviso automático faz parte dele.
+  const anexoDoRobo = !!antes?.automatica && /^\[[^\]]+\]$/.test(m.texto) && quando.getTime() - antes.criadoEm.getTime() < 10_000;
   // Um "sair" digitado rápido continua sendo um pedido, não uma resposta de robô.
   const pedido = pareceAutomatica(texto) ? null : pedidoExplicito(texto);
-  const automatica = !audio && !pedido && respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null });
+  const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
   const evento = await db.$transaction(async (tx) => {
     const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quando, ...midia }, tx);
     await tx.negocio.update({
       where: { id: n.id },
-      data: { ...jid, ...(automatica ? { respostaAutomatica: true } : {}), ...(pedido ? { conversaPausada: true } : {}) },
+      data: { ...jid, ...(automatica ? { respostaAutomatica: true } : { retomarEm: null }), ...(pedido ? { conversaPausada: true } : {}) },
     });
     if (!automatica) await avancarEtapa(n.id, "RESPONDEU", { agente: "CONVERSA" }, tx);
     if (pedido === "parar") await bloquearContato({ whatsapp: n.whatsapp ?? m.telefone, jid: m.destino }, "conversa", texto, tx);
@@ -357,6 +364,11 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   else if (!automatica && !pedido) {
     const { agendarResposta } = await import("@/lib/ia/agente");
     agendarResposta(n.id, evento.id, !!audio);
+  }
+  // Robô respondeu a uma mensagem nossa: a IA tenta chegar a uma pessoa.
+  else if (automatica && nossa && !n.conversaPausada) {
+    const { agendarResposta } = await import("@/lib/ia/agente");
+    agendarResposta(n.id, evento.id, false, true);
   }
   return "gravada";
 }

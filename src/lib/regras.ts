@@ -5,6 +5,23 @@
 
 const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+/**
+ * Aviso de recesso ou férias coletivas: longo, com as datas e o tom de comunicado. Pede as três
+ * coisas porque uma pessoa também escreve "estamos em recesso, mas me manda" e isso é resposta.
+ */
+function avisoDeRecesso(t: string): boolean {
+  const data = String.raw`\d{1,2}(?:/\d{1,2}(?:/\d{2,4})?|º? de [a-z]{4,9}(?: de \d{4})?)`;
+  return (
+    t.length > 120 &&
+    !t.includes("?") &&
+    /\b(?:recesso|ferias coletivas)\b/.test(t) &&
+    new RegExp(`\\b(?:de |do dia |entre )${data} (?:a|ate|e) (?:o dia )?${data}`).test(t) &&
+    /\b(?:prezad[oa]s?|informamos|agradece(?:mos)?|desejamos|(?:nesse|neste|durante (?:esse|este|o)) periodo|retorna(?:remos|ndo) (?:ao|aos|as))\b/.test(t) &&
+    !/\b(?:me (?:manda|mande|envia|envie|liga|ligue)|pode (?:mandar|enviar|ligar)|tenho interesse|gostei|quero|queria)\b/.test(t) &&
+    pedidoExplicito(t) === null
+  );
+}
+
 export function pareceAutomatica(corpo: string): boolean {
   const t = normalizar(corpo);
   const linkAgenda = /(?:https?:\/\/|www\.)\S*(?:topagenda|booksy|trinks|vagaro|agenda(?:click|pro)?|salao99|avec)\S*/i.test(corpo);
@@ -14,6 +31,7 @@ export function pareceAutomatica(corpo: string): boolean {
   const menu = /(?:^|\n)\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,}(?:\n\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,})+/i.test(t);
   return (
     /\b(mensagem automatica|resposta automatica|atendimento (automatico|virtual)|assistente virtual|seja (muito )?bem-vind[oa]|bem-vind[oa] (ao|a|a nossa|em)|como (posso|podemos) ajudar|agradece (o )?seu contato|obrigad[oa] por (entrar em contato|sua mensagem)|recebemos (sua|a sua) mensagem|sua mensagem (foi )?recebida|responderemos (em breve|assim que possivel)|retornaremos (em breve|assim que possivel)|logo (responderemos|retornaremos)|aguarde (um momento|nosso atendimento)|horario de (atendimento|funcionamento)|fora do horario|digite|escolha uma opcao|menu de opcoes|em breve (um|nosso) atendente|link para agendar|baixe? o app)\b/.test(t) ||
+    avisoDeRecesso(t.replace(/\s+/g, " ")) ||
     linkAgenda ||
     horario ||
     menu
@@ -26,6 +44,43 @@ export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean
   if (!e.primeiraResposta || !e.nossaUltimaEm) return false;
   const ms = e.recebidaEm.getTime() - e.nossaUltimaEm.getTime();
   return ms >= 0 && ms < 10_000;
+}
+
+/** Quantas vezes a IA tenta passar do robô antes de desistir (conta desde a última resposta de gente). */
+export const TENTATIVAS_ROBO = 3;
+
+type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string };
+
+/**
+ * A conversa com o robô ainda tem saída? `falas` vem da mais nova para a mais antiga.
+ * `retomada`: chegou o dia marcado, então o aviso repetido de antes não conta.
+ * Fica de fora se outra pessoa ou agente já respondeu nesta conversa: quem assumiu continua.
+ * Para no limite de tentativas, ou quando o robô repete, depois de uma mensagem nossa, o que já tinha dito.
+ */
+export function podeContornar(falas: Fala[], retomada = false): boolean {
+  const limpo = (t: string) => normalizar(t).replace(/\d+/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const desdeGente = falas.findIndex((f) => !f.nossa && !f.automatica);
+  const trecho = desdeGente < 0 ? falas : falas.slice(0, desdeGente);
+  if (trecho.filter((f) => f.nossa && f.porIa).length >= TENTATIVAS_ROBO) return false;
+  if (retomada) return true;
+  const assumiu = falas.findIndex((f) => f.nossa && !f.porIa);
+  if (assumiu >= 0 && falas.slice(assumiu + 1).some((f) => !f.nossa)) return false;
+  const ultima = falas.find((f) => !f.nossa);
+  const nossa = falas.findIndex((f) => f.nossa);
+  if (!ultima || nossa < 0 || falas.indexOf(ultima) > nossa) return true;
+  return !falas.slice(nossa + 1).some((f) => !f.nossa && limpo(f.texto) === limpo(ultima.texto));
+}
+
+/** "2027-01-05" → esse dia entre 10h e 11h30 (sábado e domingo vão para segunda). null = data que não serve. */
+export function diaDeRetomar(dia: string, agora = new Date()): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return null;
+  const d = new Date(`${dia}T15:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dia) return null;
+  const semana = d.getUTCDay();
+  if (semana === 0 || semana === 6) d.setUTCDate(d.getUTCDate() + (semana === 6 ? 2 : 1));
+  const inicio = inicioDoDia(d).getTime();
+  if (inicio <= agora.getTime() || inicio > agora.getTime() + 60 * 86_400_000) return null;
+  return new Date(inicio + (10 + Math.random() * 1.5) * 3_600_000);
 }
 
 /** A mensagem inteira é só o pedido ("sair", "stop, por favor"). */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { pedidoExplicito } from "../src/lib/regras.ts";
+import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar } from "../src/lib/regras.ts";
 import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
@@ -32,4 +32,49 @@ test("número para conectar por código: sem o 9 do DDD 31 em diante, com o 9 an
   assert.deepEqual(formasDeParear("11 99622-0000"), ["5511996220000", "551196220000"]);
   assert.deepEqual(formasDeParear("+1 415 555 01234"), ["141555501234"]);
   assert.deepEqual(formasDeParear("abc"), []);
+});
+
+test("aviso de recesso é resposta automática; pessoa falando do recesso, não", () => {
+  for (const t of [
+    "Olá! O escritório agradece o contato e a confiança. Acompanhando o recesso do Judiciário, estaremos em recesso de 21/12/2026 a 20/01/2027. Nesse período, os prazos processuais estão suspensos. Em caso de urgência, envie um e-mail. Desejamos um feliz Natal!",
+    "Prezado(a) cliente,\n\nInformamos que o Poder Judiciário está em recesso. No período de 20 de dezembro a 20 de janeiro não teremos andamentos. Em razão das férias coletivas, o escritório estará fechado de 21 de dezembro de 2026 a 4 de janeiro de 2027, retornando ao atendimento no dia 5 de janeiro.",
+    "Olá! O escritório estará em recesso de 17/12/2026 a 11/01/2027. Durante esse período, não entraremos em contato com nossos clientes. Fique atento a golpes. Retornaremos aos atendimentos em 12/01/2027. Desejamos a todos um Feliz Natal!",
+  ]) assert.equal(pareceAutomatica(t), true, t);
+  for (const t of [
+    "Estamos em recesso, mas me manda a apresentação",
+    "Bom dia! Estamos de recesso de 21/12 a 05/01, mas achei interessante. Nesse período eu consigo olhar com calma, então pode mandar a apresentação por aqui mesmo que eu vejo com meu sócio. Obrigada",
+    "Olá, tudo bem? Estamos em recesso de 21/12 a 05/01. Quanto custa o site e como funciona? Agradecemos o contato, retornaremos ao assunto depois das festas de fim de ano.",
+    "Prezado, estamos em recesso de 21/12/2026 a 20/01/2027 e agradecemos o contato, porém não temos interesse. Por favor, não envie mais mensagens para este número nesse período nem depois.",
+    "Voltamos do recesso dia 5, me chama lá",
+  ]) assert.equal(pareceAutomatica(t), false, t);
+});
+
+test("contornar o robô: no máximo 3 tentativas, e para quando ele repete o mesmo texto", () => {
+  const robo = (texto) => ({ nossa: false, automatica: true, porIa: false, texto });
+  const gente = { nossa: false, automatica: false, porIa: false, texto: "oi" };
+  const abertura = { nossa: true, automatica: false, porIa: false, texto: "Oi, vi a loja" };
+  const ia = { nossa: true, automatica: false, porIa: true, texto: "2" };
+  // Da mais nova para a mais antiga.
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), abertura]), true);
+  assert.equal(podeContornar([robo("Atendimento 10"), robo("Digite 1 ou 2"), abertura]), true);
+  assert.equal(podeContornar([robo("Escolha o setor"), ia, robo("Digite 1 ou 2"), abertura]), true);
+  assert.equal(podeContornar([robo("Protocolo 124. Digite 1 ou 2"), ia, robo("Protocolo 123. Digite 1 ou 2"), abertura]), false);
+  assert.equal(podeContornar([robo("d"), ia, robo("c"), ia, robo("b"), ia, robo("a"), abertura]), false);
+  assert.equal(podeContornar([robo("d"), ia, gente, ia, ia, ia, abertura]), true, "conversa com gente zera a conta");
+  const recado = { nossa: true, automatica: false, porIa: false, texto: "Volto a falar em janeiro" };
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), recado, robo("Em recesso"), abertura]), false, "outro já assumiu a conversa");
+  assert.equal(podeContornar([robo("Em recesso"), { ...robo("Em recesso"), automatica: false }, recado, robo("Em recesso"), abertura]), false, "aviso antigo gravado como gente");
+  assert.equal(podeContornar([robo("Em recesso"), ia, robo("Em recesso"), abertura], true), true, "no dia marcado, o aviso repetido não impede");
+  assert.equal(podeContornar([ia, ia, ia, robo("Em recesso"), abertura], true), false);
+});
+
+test("dia de retomar: de manhã, em dia útil, nunca hoje, no passado ou longe demais", () => {
+  const agora = new Date("2026-12-26T15:00:00Z");
+  const dia = (t) => diaDeRetomar(t, agora)?.toISOString().slice(0, 10) ?? null;
+  assert.equal(dia("2027-01-05"), "2027-01-05");
+  assert.equal(dia("2027-01-02"), "2027-01-04", "sábado vai para segunda");
+  assert.equal(dia("2027-01-03"), "2027-01-04", "domingo vai para segunda");
+  for (const t of ["2026-12-20", "2027-06-01", "2027-02-30", "05/01/2027", ""]) assert.equal(dia(t), null, t);
+  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(diaDeRetomar("2027-01-05", agora)));
+  assert.ok(h === 10 || h === 11, String(h));
 });
