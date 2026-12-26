@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { pedidoExplicito } from "../src/lib/regras.ts";
-import { chaveNumero } from "../src/lib/telefone.ts";
+import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
   parar: [
@@ -24,4 +24,12 @@ for (const [esperado, frases] of Object.entries(casos))
 
 test("o mesmo celular, com ou sem nono dígito e 55, tem uma chave só", () => {
   for (const n of ["65 99622-0000", "6596220000", "+55 65 99622-0000", "556596220000"]) assert.equal(chaveNumero(n), "5565996220000");
+});
+
+test("número para conectar por código: sem o 9 do DDD 31 em diante, com o 9 antes", () => {
+  assert.deepEqual(formasDeParear("(65) 99622-0000"), ["556596220000", "5565996220000"]);
+  assert.deepEqual(formasDeParear("65 9622-0000"), ["556596220000", "5565996220000"]);
+  assert.deepEqual(formasDeParear("11 99622-0000"), ["5511996220000", "551196220000"]);
+  assert.deepEqual(formasDeParear("+1 415 555 01234"), ["141555501234"]);
+  assert.deepEqual(formasDeParear("abc"), []);
 });

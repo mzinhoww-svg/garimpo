@@ -8,6 +8,15 @@ export function normalizarNumero(raw: string | null | undefined): string | null 
   return /^\d{11,15}$/.test(d) ? d : null;
 }
 
+/**
+ * Formas do número para conectar por código, a mais provável primeiro. O código só vale
+ * com o número igual ao do cadastro no WhatsApp: no Brasil, do DDD 31 em diante, quase sempre sem o 9.
+ */
+export function formasDeParear(raw: string | null | undefined): string[] {
+  const v = variantes(raw).sort((a, b) => a.length - b.length);
+  return v[0]?.startsWith("55") && Number(v[0].slice(2, 4)) < 31 ? v.reverse() : v;
+}
+
 /** O mesmo celular brasileiro com e sem o nono dígito (o WhatsApp ainda usa os dois). */
 export function variantes(raw: string | null | undefined): string[] {
   const d = normalizarNumero(raw);

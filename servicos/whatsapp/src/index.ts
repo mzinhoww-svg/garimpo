@@ -51,6 +51,9 @@ let sock: WASocket | null = null;
 let estado: Estado = "desconectado";
 let qr: string | null = null;
 let numero: string | null = null;
+/** Conexão por código (sem QR): o número que vai digitar o código e o código em si. */
+let pareando: string | null = null;
+let codigo: string | null = null;
 let iniciando = false;
 let tentativas = 0;
 let desligando = false;
@@ -77,14 +80,27 @@ function voltou() {
   quedaTimer = null;
 }
 
-async function temSessaoSalva() {
-  try { await fs.access(path.join(SESSAO_DIR, "creds.json")); return true; } catch { return false; }
+/**
+ * O que há em creds.json. Pedir um código já grava o número (`me`); `account` só vem quando o
+ * pareamento termina. Arquivo ilegível pode ser só uma gravação em curso: na dúvida, vale.
+ */
+async function sessaoSalva(): Promise<"nenhuma" | "incompleta" | "pareada"> {
+  const creds = await fs.readFile(path.join(SESSAO_DIR, "creds.json"), "utf8").catch(() => null);
+  if (creds === null) return "nenhuma";
+  try {
+    const c = JSON.parse(creds);
+    return c.account ? "pareada" : c.me ? "incompleta" : "nenhuma";
+  } catch { return "pareada"; }
 }
+
+const situacao = () => ({ estado, qr, numero, codigo, pareando });
 
 async function conectar() {
   if (iniciando || (sock && estado !== "desconectado")) return;
   iniciando = true;
   try {
+    // Resto de um código que ninguém digitou: entrar com ele daria 401.
+    if ((await sessaoSalva()) === "incompleta") await fs.rm(SESSAO_DIR, { recursive: true, force: true });
     await fs.mkdir(SESSAO_DIR, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(SESSAO_DIR);
     const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
@@ -92,7 +108,8 @@ async function conectar() {
       ...(version ? { version } : {}),
       auth: state,
       logger: log,
-      browser: Browsers.macOS("Garimpo"),
+      // No pareamento por código, usa um nome de navegador que o WhatsApp conhece.
+      browser: Browsers.macOS(pareando ? "Chrome" : "Garimpo"),
       markOnlineOnConnect: false,
       syncFullHistory: false,
     });
@@ -103,13 +120,23 @@ async function conectar() {
 
     s.ev.on("connection.update", async (u) => {
       if (sock !== s) return;
-      if (u.qr) {
+      if (u.qr && pareando) {
+        // O 1º QR avisa que dá para pedir o código. Os seguintes não valem: pedir outro anularia o que está na tela.
+        if (codigo) return;
+        codigo = await s.requestPairingCode(pareando).catch((e) => {
+          console.error("[whatsapp] não consegui o código:", e instanceof Error ? e.message : e);
+          return null;
+        });
+        if (sock === s && codigo) estado = "aguardando_qr";
+      } else if (u.qr) {
         estado = "aguardando_qr";
         qr = await QRCode.toDataURL(u.qr, { margin: 1, width: 320 }).catch(() => null);
       }
       if (u.connection === "open") {
         estado = "conectado";
         qr = null;
+        pareando = null;
+        codigo = null;
         tentativas = 0;
         voltou();
         numero = s.user?.id ? digitos(s.user.id.split(":")[0]!.split("@")[0]!) : null;
@@ -117,13 +144,25 @@ async function conectar() {
       }
       if (u.connection === "close") {
         const erro = u.lastDisconnect?.error as (Error & { output?: { statusCode?: number } }) | undefined;
-        const codigo = erro?.output?.statusCode;
+        const codigoErro = erro?.output?.statusCode;
         sock = null;
+        // Código que venceu ou foi recusado: não há sessão para reconectar nem queda para avisar.
+        if (pareando && !state.creds.account) {
+          console.log(`[whatsapp] conexão por código não terminou (código ${codigoErro ?? "?"}: ${erro?.message ?? "?"})`);
+          await fs.rm(SESSAO_DIR, { recursive: true, force: true });
+          estado = "desconectado";
+          qr = null;
+          pareando = null;
+          codigo = null;
+          return;
+        }
+        pareando = null;
+        codigo = null;
         // Só o 401 é definitivo. O 500 (badSession) também vem de erro passageiro: reconecta sem apagar nada.
-        if (codigo === DisconnectReason.loggedOut) {
-          console.log(`[whatsapp] sessão encerrada pelo WhatsApp (código ${codigo}: ${erro?.message ?? "?"}); apagando sessão salva`);
+        if (codigoErro === DisconnectReason.loggedOut) {
+          console.log(`[whatsapp] sessão encerrada pelo WhatsApp (código ${codigoErro}: ${erro?.message ?? "?"}); apagando sessão salva`);
           voltou();
-          void avisarApp("/api/whatsapp/queda", { motivo: "sessao_encerrada", codigo });
+          void avisarApp("/api/whatsapp/queda", { motivo: "sessao_encerrada", codigo: codigoErro });
           await fs.rm(SESSAO_DIR, { recursive: true, force: true });
           estado = "desconectado";
           qr = null;
@@ -132,16 +171,16 @@ async function conectar() {
         }
         if (desligando) return;
         // QR expirado sem leitura: volta para desconectado e espera alguém pedir de novo.
-        if (estado === "aguardando_qr" && codigo === DisconnectReason.timedOut) {
+        if (estado === "aguardando_qr" && codigoErro === DisconnectReason.timedOut) {
           estado = "desconectado";
           qr = null;
           return;
         }
-        if (estado !== "aguardando_qr") vigiarQueda(codigo);
+        if (estado !== "aguardando_qr") vigiarQueda(codigoErro);
         estado = "reconectando";
         tentativas += 1;
         const espera = Math.min(60_000, 2_000 * 2 ** Math.min(tentativas, 5));
-        console.log(`[whatsapp] caiu (código ${codigo ?? "?"}: ${erro?.message ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
+        console.log(`[whatsapp] caiu (código ${codigoErro ?? "?"}: ${erro?.message ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
         setTimeout(() => { void conectar(); }, espera);
       }
     });
@@ -155,9 +194,27 @@ async function conectar() {
   }
 }
 
+/** Conecta sem QR: devolve o código de 8 caracteres para digitar no celular desse número. */
+async function conectarComCodigo(telefone: string) {
+  if (estado === "conectado" || iniciando) return;
+  // Queda passageira: a sessão ainda vale, então só reconecta.
+  if ((await sessaoSalva()) === "pareada") return conectar();
+  const antigo = sock;
+  sock = null;
+  antigo?.end(undefined);
+  estado = "desconectado";
+  qr = null;
+  codigo = null;
+  pareando = telefone;
+  await conectar();
+  for (let i = 0; i < 80 && pareando === telefone && !codigo; i++) await dorme(250);
+}
+
 async function desconectar() {
   const s = sock;
   voltou();
+  pareando = null;
+  codigo = null;
   sock = null;
   estado = "desconectado";
   qr = null;
@@ -352,6 +409,7 @@ function validar<T>(schema: z.ZodType<T>, dado: unknown): T {
   return r.data;
 }
 
+const conectarSchema = z.object({ telefone: z.string().regex(/^\d{11,15}$/).optional() });
 const verificarSchema = z.object({ telefone: z.string().trim().min(8).max(20) });
 const enviarSchema = z.object({
   jid: z.string().regex(/^\d+@(s\.whatsapp\.net|lid)$/),
@@ -368,14 +426,15 @@ async function tratar(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method === "GET" && url.pathname === "/saude") return responder(res, 200, { ok: true });
   if (!autorizado(req)) return responder(res, 401, { motivo: "nao_autorizado" });
 
-  if (req.method === "GET" && url.pathname === "/estado") return responder(res, 200, { estado, qr, numero });
+  if (req.method === "GET" && url.pathname === "/estado") return responder(res, 200, situacao());
   if (req.method === "POST" && url.pathname === "/conectar") {
-    await conectar();
-    return responder(res, 200, { estado, qr, numero });
+    const { telefone } = validar(conectarSchema, await lerJson(req));
+    await (telefone ? conectarComCodigo(telefone) : conectar());
+    return responder(res, 200, situacao());
   }
   if (req.method === "POST" && url.pathname === "/desconectar") {
     await desconectar();
-    return responder(res, 200, { estado, qr, numero });
+    return responder(res, 200, situacao());
   }
   if (req.method === "POST" && url.pathname === "/verificar") {
     const { telefone } = validar(verificarSchema, await lerJson(req));
@@ -404,7 +463,7 @@ server.headersTimeout = 30_000;
 server.listen(PORT, HOST, async () => {
   console.log(`[whatsapp] ouvindo em http://${HOST}:${PORT} · Garimpo em ${APP_URL}`);
   if (!TOKEN) console.warn("[whatsapp] WHATSAPP_TOKEN não definido: todas as rotas com token responderão 401.");
-  if (await temSessaoSalva()) void conectar();
+  if ((await sessaoSalva()) === "pareada") void conectar();
 });
 
 async function desligar() {

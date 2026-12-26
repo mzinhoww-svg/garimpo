@@ -16,7 +16,7 @@ import { apagarBuscaDaMemoria, guardarBusca, ligarAchado } from "@/lib/achados";
 import { buscarPorNome, buscarPorTipo, FONTES_RASTRO, NOME_FONTE, type Lugar, type ProvedorRastroId, type ResultadoRastro } from "@/lib/rastro";
 import { temSiteProprio } from "@/lib/site";
 import { exigirUsuario } from "@/lib/sessao";
-import { normalizarNumero } from "@/lib/telefone";
+import { formasDeParear, normalizarNumero } from "@/lib/telefone";
 import { whatsapp } from "@/lib/whatsapp";
 import { publicarPrevia, tirarPreviaDoAr } from "@/lib/cloudflare-pages";
 
@@ -398,6 +398,23 @@ export async function conectarWhatsapp(): Promise<Resultado> {
     await c.conectar();
     revalidatePath("/conversas");
     return { ok: true };
+  } catch (e) {
+    return falha(e);
+  }
+}
+
+export async function conectarPorCodigo(_: Resultado, f: FormData): Promise<Resultado> {
+  await exigirUsuario();
+  // O botão "tentar com/sem o 9" manda o número já na forma exata.
+  const numero = texto(f, "exato") || formasDeParear(texto(f, "numero"))[0];
+  if (!numero || !/^\d{11,15}$/.test(numero)) return { ok: false, mensagem: "Confira o número: DDD e telefone, como (65) 99999-9999." };
+  const c = await whatsapp();
+  if (!c?.conectarComCodigo) return { ok: false, mensagem: "Este provedor não conecta por código." };
+  try {
+    const s = await c.conectarComCodigo(numero);
+    revalidatePath("/conversas");
+    if (s.codigo || s.estado === "conectado") return { ok: true };
+    return { ok: false, mensagem: s.estado === "reconectando" ? "Já existe uma conexão salva. O Garimpo está tentando voltar sozinho." : "O WhatsApp não devolveu o código. Tente de novo em um minuto." };
   } catch (e) {
     return falha(e);
   }
