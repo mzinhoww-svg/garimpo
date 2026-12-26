@@ -1,15 +1,16 @@
 import { CampoCidade } from "@/components/campo-cidade";
-import { AtSign, ExternalLink, Globe, MapPin, Phone, Star } from "lucide-react";
+import { AtSign, Cloud, ExternalLink, Globe, MapPin, Phone, Star } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { anotar, apagarNegocio, criarPrevia, editarNegocio, mudarEtapa, novaCobranca, statusPrevia } from "@/acoes/operacao";
+import { anotar, apagarNegocio, criarPrevia, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
 import { Icone } from "@/components/icones";
 import { Avatar, Campo, dataHora, quando, SeloEtapa } from "@/components/ui";
 import { ativo, enderecoPublico } from "@/lib/config";
+import { configPages } from "@/lib/cloudflare-pages";
 import { db } from "@/lib/db";
 import { AGENTES, brl, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
@@ -28,7 +29,8 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
     },
   });
   if (!n) notFound();
-  const [modelos, base, checkout] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), ativo("checkout")]);
+  const [modelos, base, checkout, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), ativo("checkout"), configPages()]);
+  const pagesLigado = !!pages;
   const padrao = new Set<string>(VARIAVEIS.map((v) => v.id));
   const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)) }));
   const mensagens = n.eventos.filter((e) => e.tipo === "MENSAGEM_ENVIADA" || e.tipo === "RESPOSTA_RECEBIDA");
@@ -161,7 +163,8 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
               {ultimas.length ? (
                 ultimas.map((m) => (
                   <p key={m.id} className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-[14px] ${m.tipo === "MENSAGEM_ENVIADA" ? "self-end rounded-br-md bg-acao text-acao-texto" : "self-start rounded-bl-md border border-linha bg-superficie"}`}>
-                    {m.texto}
+                    {m.midia === "audio" ? `🎤 ${m.transcricao ?? "mensagem de voz"}` : m.texto}
+                    {m.porIa && <span className="ml-1.5 text-[11px] opacity-70">✨ IA</span>}
                   </p>
                 ))
               ) : (
@@ -176,7 +179,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
             {n.previas.length ? (
               <ul className="escalonado grid gap-4 sm:grid-cols-2">
                 {n.previas.map((p) => {
-                  const link = `${base}/p/${p.slug}`;
+                  const link = p.linkPublico || `${base}/p/${p.slug}`;
                   const vencida = p.expiraEm < new Date();
                   return (
                     <li key={p.id} className="caixa overflow-hidden">
@@ -188,6 +191,11 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                           <p className="truncate text-[14px] font-semibold">{p.modelo.nome}</p>
                           <span className={`selo ${p.status === "APROVADA" ? "selo-ok" : p.status === "ENVIADA" ? "selo-info" : p.status === "DESCARTADA" || vencida ? "selo-erro" : ""}`}>{vencida ? "vencida" : p.status.toLowerCase()}</span>
                         </div>
+                        {p.linkPublico && (
+                          <a href={p.linkPublico} target="_blank" rel="noreferrer" className="link mt-1 block truncate text-[12px]">
+                            {p.linkPublico.replace(/^https:\/\//, "")} ↗
+                          </a>
+                        )}
                         <p className="mt-1 text-[12px] text-tinta-3">
                           {p.visitas} {p.visitas === 1 ? "visita" : "visitas"}
                           {p.vistaEm && ` · última ${quando(p.vistaEm)}`}
@@ -197,6 +205,13 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                             <ExternalLink className="h-3.5 w-3.5" /> Abrir
                           </a>
                           <Copiar texto={link} rotulo="Copiar link" />
+                          {pagesLigado && p.status !== "DESCARTADA" && !vencida && (
+                            <Form acao={publicarPreviaNoPages.bind(null, p.id)} className="contents">
+                              <Enviar className="btn btn-linha btn-sm" pendente="Publicando…">
+                                <Cloud className="h-3.5 w-3.5" /> {p.linkPublico ? "Atualizar no Cloudflare" : "Publicar no Cloudflare"}
+                              </Enviar>
+                            </Form>
+                          )}
                           {p.status === "RASCUNHO" && (
                             <form action={statusPrevia.bind(null, p.id, "ENVIADA")}>
                               <button className="btn btn-fantasma btn-sm">Enviada</button>

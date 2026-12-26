@@ -1,26 +1,38 @@
 import Link from "next/link";
 
 import { BuscaRastro } from "@/components/busca-rastro";
-import { ativo } from "@/lib/config";
+import { FileiraFontes } from "@/components/fontes-rastro";
+import { configOferta } from "@/lib/config";
 import { db } from "@/lib/db";
+import { fontesLigadas, NOME_FONTE } from "@/lib/rastro";
 
 export const metadata = { title: "Rastro" };
 
 export default async function Rastro() {
-  const [cfg, achados] = await Promise.all([ativo("rastro"), db.negocio.count({ where: { origem: "rastro" } })]);
+  const [fontes, achados, oferta] = await Promise.all([fontesLigadas(), db.achado.count(), configOferta()]);
   return (
     <>
       <header className="mb-8 max-w-[720px]">
-        <p className="sobrelinha mb-2">Operação</p>
         <h1 className="text-[34px] leading-[1.02] sm:text-[44px]">O que vamos garimpar hoje?</h1>
         <p className="mt-3 text-[16px] text-tinta-3">
-          O Rastro procura no Google Maps com um navegador de verdade. Sem site, nota alta e celular é o alvo mais quente.
-          {achados > 0 && <> Já trouxe <b className="font-semibold text-tinta">{achados}</b> para a esteira.</>}
+          {fontes.length > 1 ? `Procura ao mesmo tempo em ${fontes.map((f) => NOME_FONTE[f.id]).join(", ")} e junta os repetidos.` : "Procura no Google Maps com um navegador de verdade."}{oferta.tipo === "site" ? " Sem site, nota alta e celular é o alvo mais quente." : " Nota alta, movimento e celular é o alvo mais quente."}
+          {achados > 0 && (
+            <>
+              {" "}Já garimpou <b className="font-semibold text-tinta">{achados.toLocaleString("pt-BR")}</b> lugares,{" "}
+              <Link href="/oportunidades" className="link">
+                todos em Oportunidades
+              </Link>
+              .
+            </>
+          )}
         </p>
       </header>
-      {!cfg && (
+      <div className="mb-6">
+        <FileiraFontes ligadas={fontes.map((f) => f.id)} />
+      </div>
+      {!fontes.length && (
         <div className="mb-6 rounded-[14px] border border-alerta/30 bg-alerta-suave px-5 py-4 text-[14px] text-alerta">
-          O Rastro ainda não está ligado.{" "}
+          Nenhuma fonte do Rastro ligada.{" "}
           <Link href="/conexoes?g=rastro" className="link text-alerta">
             Ligar em Conexões
           </Link>

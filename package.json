@@ -1,6 +1,6 @@
 {
   "name": "garimpo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Sistema de prospecção open source: acha negócios no Google Maps, gera prévia, conversa no WhatsApp e cobra no checkout.",
   "license": "MIT",
@@ -17,6 +17,8 @@
     "tudo": "node scripts/tudo.mjs",
     "senha": "node scripts/senha.mjs",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test tests/regras.test.mjs",
+    "test:envio": "node tests/envio.mjs",
     "postinstall": "node scripts/db.mjs --gerar || true"
   },
   "dependencies": {
@@ -28,7 +30,8 @@
     "@prisma/client": "^7.10.1",
     "better-sqlite3": "^12.11.1",
     "lucide-react": "^1.79.0",
-    "next": "^16.4.6",
+    "maplibre-gl": "^6.20.0",
+    "next": "^16.5.0",
     "open-bot-avatar": "^0.4.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
@@ -48,5 +51,9 @@
     "prisma": "^7.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6"
   }
 }

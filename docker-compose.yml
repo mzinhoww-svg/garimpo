@@ -8,6 +8,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-file:./dados/garimpo.db}
       RASTRO_URL: http://rastro:4310
       WHATSAPP_URL: http://whatsapp:4320
+      VOZ_URL: http://voz:4330
     ports: ["3000:3000"]
     volumes: ["dados:/app/dados"]
     restart: unless-stopped
@@ -24,7 +25,14 @@ services:
       APP_URL: http://sistema:3000
     volumes: ["sessao:/app/.sessao"]
     restart: unless-stopped
+  voz:
+    build: ./servicos/voz
+    environment:
+      VOZ_TOKEN: ${VOZ_TOKEN}
+    volumes: ["vozes:/app/.vozes"]
+    restart: unless-stopped
 volumes:
   dados:
   rastro:
   sessao:
+  vozes:

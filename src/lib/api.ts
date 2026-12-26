@@ -31,7 +31,7 @@ async function identificar(req: Request): Promise<Quem | null> {
   if (m) {
     const c = await db.chaveApi.findUnique({ where: { hash: sha256(m[1]) } });
     if (!c || !c.ativa) return null;
-    void db.chaveApi.update({ where: { id: c.id }, data: { ultimoUsoEm: new Date() } }).catch(() => null);
+    void db.chaveApi.update({ where: { id: c.id }, data: { ultimoUsoEm: new Date(), chamadas: { increment: 1 } } }).catch(() => null);
     return { tipo: "chave", chaveId: c.id, nome: c.nome };
   }
   const u = await usuarioAtual();

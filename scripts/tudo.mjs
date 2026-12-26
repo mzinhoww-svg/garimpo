@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * npm run tudo — sobe o sistema, o Rastro e o WhatsApp juntos, num terminal só.
+ * npm run tudo — sobe o sistema, o Rastro, o WhatsApp e a voz grátis juntos, num terminal só.
  *   npm run tudo            desenvolvimento (next dev)
  *   npm run tudo -- --prod  produção (next start; rode npm run build antes)
- * Ctrl+C derruba os três.
+ * Ctrl+C derruba todos.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -13,7 +13,7 @@ const raiz = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace
 const prod = process.argv.includes("--prod");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
-const CORES = { sistema: "\x1b[32m", rastro: "\x1b[36m", whatsapp: "\x1b[35m" };
+const CORES = { sistema: "\x1b[32m", rastro: "\x1b[36m", whatsapp: "\x1b[35m", voz: "\x1b[33m" };
 const filhos = [];
 
 function subir(nome, args, cwd) {
@@ -32,6 +32,7 @@ function subir(nome, args, cwd) {
 
 subir("rastro", ["start"], path.join(raiz, "servicos/rastro"));
 subir("whatsapp", ["start"], path.join(raiz, "servicos/whatsapp"));
+subir("voz", ["start"], path.join(raiz, "servicos/voz"));
 subir("sistema", ["run", prod ? "start" : "dev"], raiz);
 
 const parar = () => {

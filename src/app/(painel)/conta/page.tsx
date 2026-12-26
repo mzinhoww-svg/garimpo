@@ -1,8 +1,9 @@
-import { novoUsuario, removerUsuario, salvarConta, salvarSistema, trocarSenha } from "@/acoes/material";
+import { novoUsuario, removerUsuario, salvarConta, salvarOQueVende, salvarSistema, trocarSenha } from "@/acoes/material";
 import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { Avatar, Cabecalho, Campo } from "@/components/ui";
-import { configGeral } from "@/lib/config";
+import { configGeral, configOferta } from "@/lib/config";
+import { TIPOS_OFERTA } from "@/lib/oferta";
 import { db, ehSqlite } from "@/lib/db";
 import { exigirUsuario } from "@/lib/sessao";
 
@@ -10,7 +11,8 @@ export const metadata = { title: "Conta e sistema" };
 
 export default async function Conta() {
   const eu = await exigirUsuario();
-  const [geral, usuarios] = await Promise.all([configGeral(), db.usuario.findMany({ orderBy: { criadoEm: "asc" }, select: { id: true, nome: true, email: true } })]);
+  const [geral, usuarios, oferta] = await Promise.all([configGeral(), db.usuario.findMany({ orderBy: { criadoEm: "asc" }, select: { id: true, nome: true, email: true } }), configOferta()]);
+  const tipoOferta = TIPOS_OFERTA.find((x) => x.id === oferta.tipo) ?? TIPOS_OFERTA[0];
   return (
     <div className="max-w-[860px]">
       <Cabecalho sobre="Sistema" titulo="Conta e sistema" />
@@ -55,6 +57,32 @@ export default async function Conta() {
 
       <h2 className="mb-3 mt-10 text-[13px] font-semibold uppercase tracking-[0.08em] text-tinta-3">Sistema</h2>
       <div className="flex flex-col gap-3">
+        <Expansivel icone="alvo" titulo="O que você vende" resumo={oferta.descricao ? `${tipoOferta.nome} · ${oferta.descricao.slice(0, 70)}` : tipoOferta.nome}>
+          <Form acao={salvarOQueVende} fecharAoSalvar className="flex flex-col gap-4">
+            <p className="text-[14px] text-tinta-3">O Garimpo serve para vender qualquer coisa para negócios locais. Isso muda o que conta como lead quente no mapa e o que a IA fala nas conversas.</p>
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              <legend className="mb-2 text-[13px] font-medium">Ramo</legend>
+              {TIPOS_OFERTA.map((x) => (
+                <label key={x.id} className="flex cursor-pointer items-start gap-2.5 rounded-[12px] border border-linha p-3 has-[:checked]:border-acao has-[:checked]:bg-rebaixo">
+                  <input type="radio" name="tipo" value={x.id} defaultChecked={x.id === oferta.tipo} className="mt-1 accent-[var(--acao)]" />
+                  <span className="min-w-0">
+                    <span className="block text-[14px] font-medium">{x.nome}</span>
+                    <span className="block text-[12px] text-tinta-3">Lead quente: {x.quente}.</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <Campo rotulo="O que você vende, do seu jeito" dica="Vai para a IA: preço, prazo, o que está incluso. Ela não inventa nada além disso.">
+              <textarea name="descricao" rows={3} maxLength={1200} defaultValue={oferta.descricao} className="campo" placeholder={tipoOferta.exemplo} />
+            </Campo>
+            <Campo rotulo="Para quem" dica="Que tipo de negócio você quer achar.">
+              <input name="publico" maxLength={400} defaultValue={oferta.publico} className="campo" placeholder="Ex.: clínicas, academias e restaurantes da minha cidade" />
+            </Campo>
+            <div>
+              <Enviar>Salvar</Enviar>
+            </div>
+          </Form>
+        </Expansivel>
         <Expansivel icone="brilho" titulo="Nome e endereço" resumo={`${geral.nomeSistema} · ${geral.appUrl || "endereço descoberto sozinho"}`}>
           <Form acao={salvarSistema} fecharAoSalvar className="flex flex-col gap-4">
             <Campo rotulo="Nome do sistema" dica="Aparece no menu, na tela de entrada e nos e-mails.">

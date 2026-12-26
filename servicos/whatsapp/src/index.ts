@@ -18,6 +18,7 @@ import { timingSafeEqual } from "node:crypto";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   isJidBroadcast,
   isJidGroup,
@@ -40,6 +41,8 @@ const TOKEN = process.env.WHATSAPP_TOKEN || "";
 const APP_URL = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
 const SESSAO_DIR = path.resolve(process.cwd(), ".sessao");
 const MAX_BODY_BYTES = 20_000;
+/** /enviar-audio leva a nota de voz em base64. */
+const MAX_AUDIO_BYTES = 12_000_000;
 
 type Estado = "desconectado" | "aguardando_qr" | "reconectando" | "conectado";
 
@@ -48,6 +51,9 @@ let sock: WASocket | null = null;
 let estado: Estado = "desconectado";
 let qr: string | null = null;
 let numero: string | null = null;
+/** Conexão por código (sem QR): o número que vai digitar o código e o código em si. */
+let pareando: string | null = null;
+let codigo: string | null = null;
 let iniciando = false;
 let tentativas = 0;
 let desligando = false;
@@ -61,14 +67,40 @@ const digitos = (s: string) => s.replace(/\D/g, "");
 // Sessão
 // ---------------------------------------------------------------------------
 
-async function temSessaoSalva() {
-  try { await fs.access(path.join(SESSAO_DIR, "creds.json")); return true; } catch { return false; }
+/** Caiu e não voltou neste tempo: avisa o dono. Sessão encerrada avisa na hora. */
+const QUEDA_AVISA_MS = Number(process.env.WHATSAPP_QUEDA_MS || 5 * 60_000);
+let quedaTimer: NodeJS.Timeout | null = null;
+
+function vigiarQueda(codigo: number | undefined) {
+  quedaTimer ??= setTimeout(() => { void avisarApp("/api/whatsapp/queda", { motivo: "sem_conexao", codigo: codigo ?? null }); }, QUEDA_AVISA_MS);
 }
+
+function voltou() {
+  if (quedaTimer) clearTimeout(quedaTimer);
+  quedaTimer = null;
+}
+
+/**
+ * O que há em creds.json. Pedir um código já grava o número (`me`); `account` só vem quando o
+ * pareamento termina. Arquivo ilegível pode ser só uma gravação em curso: na dúvida, vale.
+ */
+async function sessaoSalva(): Promise<"nenhuma" | "incompleta" | "pareada"> {
+  const creds = await fs.readFile(path.join(SESSAO_DIR, "creds.json"), "utf8").catch(() => null);
+  if (creds === null) return "nenhuma";
+  try {
+    const c = JSON.parse(creds);
+    return c.account ? "pareada" : c.me ? "incompleta" : "nenhuma";
+  } catch { return "pareada"; }
+}
+
+const situacao = () => ({ estado, qr, numero, codigo, pareando });
 
 async function conectar() {
   if (iniciando || (sock && estado !== "desconectado")) return;
   iniciando = true;
   try {
+    // Resto de um código que ninguém digitou: entrar com ele daria 401.
+    if ((await sessaoSalva()) === "incompleta") await fs.rm(SESSAO_DIR, { recursive: true, force: true });
     await fs.mkdir(SESSAO_DIR, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(SESSAO_DIR);
     const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
@@ -76,7 +108,8 @@ async function conectar() {
       ...(version ? { version } : {}),
       auth: state,
       logger: log,
-      browser: Browsers.macOS("Garimpo"),
+      // No pareamento por código, usa um nome de navegador que o WhatsApp conhece.
+      browser: Browsers.macOS(pareando ? "Chrome" : "Garimpo"),
       markOnlineOnConnect: false,
       syncFullHistory: false,
     });
@@ -87,22 +120,49 @@ async function conectar() {
 
     s.ev.on("connection.update", async (u) => {
       if (sock !== s) return;
-      if (u.qr) {
+      if (u.qr && pareando) {
+        // O 1º QR avisa que dá para pedir o código. Os seguintes não valem: pedir outro anularia o que está na tela.
+        if (codigo) return;
+        codigo = await s.requestPairingCode(pareando).catch((e) => {
+          console.error("[whatsapp] não consegui o código:", e instanceof Error ? e.message : e);
+          return null;
+        });
+        if (sock === s && codigo) estado = "aguardando_qr";
+      } else if (u.qr) {
         estado = "aguardando_qr";
         qr = await QRCode.toDataURL(u.qr, { margin: 1, width: 320 }).catch(() => null);
       }
       if (u.connection === "open") {
         estado = "conectado";
         qr = null;
+        pareando = null;
+        codigo = null;
         tentativas = 0;
+        voltou();
         numero = s.user?.id ? digitos(s.user.id.split(":")[0]!.split("@")[0]!) : null;
         console.log(`[whatsapp] conectado como ${numero ?? "?"}`);
       }
       if (u.connection === "close") {
-        const codigo = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        const erro = u.lastDisconnect?.error as (Error & { output?: { statusCode?: number } }) | undefined;
+        const codigoErro = erro?.output?.statusCode;
         sock = null;
-        if (codigo === DisconnectReason.loggedOut || codigo === DisconnectReason.badSession) {
-          console.log("[whatsapp] sessão encerrada no celular; apagando sessão salva");
+        // Código que venceu ou foi recusado: não há sessão para reconectar nem queda para avisar.
+        if (pareando && !state.creds.account) {
+          console.log(`[whatsapp] conexão por código não terminou (código ${codigoErro ?? "?"}: ${erro?.message ?? "?"})`);
+          await fs.rm(SESSAO_DIR, { recursive: true, force: true });
+          estado = "desconectado";
+          qr = null;
+          pareando = null;
+          codigo = null;
+          return;
+        }
+        pareando = null;
+        codigo = null;
+        // Só o 401 é definitivo. O 500 (badSession) também vem de erro passageiro: reconecta sem apagar nada.
+        if (codigoErro === DisconnectReason.loggedOut) {
+          console.log(`[whatsapp] sessão encerrada pelo WhatsApp (código ${codigoErro}: ${erro?.message ?? "?"}); apagando sessão salva`);
+          voltou();
+          void avisarApp("/api/whatsapp/queda", { motivo: "sessao_encerrada", codigo: codigoErro });
           await fs.rm(SESSAO_DIR, { recursive: true, force: true });
           estado = "desconectado";
           qr = null;
@@ -111,15 +171,16 @@ async function conectar() {
         }
         if (desligando) return;
         // QR expirado sem leitura: volta para desconectado e espera alguém pedir de novo.
-        if (estado === "aguardando_qr" && codigo === DisconnectReason.timedOut) {
+        if (estado === "aguardando_qr" && codigoErro === DisconnectReason.timedOut) {
           estado = "desconectado";
           qr = null;
           return;
         }
+        if (estado !== "aguardando_qr") vigiarQueda(codigoErro);
         estado = "reconectando";
         tentativas += 1;
         const espera = Math.min(60_000, 2_000 * 2 ** Math.min(tentativas, 5));
-        console.log(`[whatsapp] caiu (código ${codigo ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
+        console.log(`[whatsapp] caiu (código ${codigoErro ?? "?"}: ${erro?.message ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
         setTimeout(() => { void conectar(); }, espera);
       }
     });
@@ -133,8 +194,27 @@ async function conectar() {
   }
 }
 
+/** Conecta sem QR: devolve o código de 8 caracteres para digitar no celular desse número. */
+async function conectarComCodigo(telefone: string) {
+  if (estado === "conectado" || iniciando) return;
+  // Queda passageira: a sessão ainda vale, então só reconecta.
+  if ((await sessaoSalva()) === "pareada") return conectar();
+  const antigo = sock;
+  sock = null;
+  antigo?.end(undefined);
+  estado = "desconectado";
+  qr = null;
+  codigo = null;
+  pareando = telefone;
+  await conectar();
+  for (let i = 0; i < 80 && pareando === telefone && !codigo; i++) await dorme(250);
+}
+
 async function desconectar() {
   const s = sock;
+  voltou();
+  pareando = null;
+  codigo = null;
   sock = null;
   estado = "desconectado";
   qr = null;
@@ -188,6 +268,18 @@ async function repassar(s: WASocket, m: WAMessage) {
   if (!conteudo) return;
   const telefone = await telefoneDo(s, m);
   const ts = Number(m.messageTimestamp ?? 0);
+  // Áudio: baixa aqui e manda junto, para a Garimpo guardar e transcrever.
+  let audio: { base64: string; mimetype: string } | null = null;
+  if (conteudo.tipo === "audio") {
+    try {
+      const c = m.message!;
+      const am = (c.ephemeralMessage?.message ?? c.viewOnceMessage?.message ?? c).audioMessage;
+      const buf = (await downloadMediaMessage(m, "buffer", {}, { logger: log, reuploadRequest: s.updateMediaMessage })) as Buffer;
+      if (buf.length <= 10_000_000) audio = { base64: buf.toString("base64"), mimetype: am?.mimetype ?? "audio/ogg; codecs=opus" };
+    } catch (e) {
+      console.error("[whatsapp] não consegui baixar o áudio:", e instanceof Error ? e.message : e);
+    }
+  }
   await avisarApp("/api/whatsapp/baileys", {
     id,
     jid: jidNormalizedUser(jid),
@@ -196,6 +288,7 @@ async function repassar(s: WASocket, m: WAMessage) {
     nome: m.pushName ?? null,
     texto: conteudo.texto.slice(0, 4000),
     tipo: conteudo.tipo,
+    audio,
     em: ts > 0 ? new Date(ts * 1000).toISOString() : new Date().toISOString(),
   });
 }
@@ -260,6 +353,22 @@ async function enviar(jid: string, texto: string) {
   return { id, jid: r.key.remoteJid ?? jid, em: new Date().toISOString() };
 }
 
+/** Nota de voz: "gravando…" por um tempo e envia como PTT (o círculo azul do WhatsApp). */
+async function enviarAudio(jid: string, base64: string, mimetype: string) {
+  if (!sock || estado !== "conectado") throw new HttpError(409, { motivo: "desconectado" });
+  const s = sock;
+  const audio = Buffer.from(base64, "base64");
+  await s.presenceSubscribe(jid).catch(() => {});
+  await s.sendPresenceUpdate("recording", jid).catch(() => {});
+  await dorme(Math.min(9_000, 2_500 + audio.length / 4));
+  await s.sendPresenceUpdate("paused", jid).catch(() => {});
+  const r = await s.sendMessage(jid, { audio, mimetype: mimetype.includes("ogg") ? "audio/ogg; codecs=opus" : mimetype, ptt: true });
+  const id = r?.key.id;
+  if (!id) throw new HttpError(502, { motivo: "envio_sem_id" });
+  enviados.add(id);
+  return { id, jid: r.key.remoteJid ?? jid, em: new Date().toISOString() };
+}
+
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
@@ -282,12 +391,12 @@ function autorizado(req: http.IncomingMessage) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function lerJson(req: http.IncomingMessage): Promise<unknown> {
+async function lerJson(req: http.IncomingMessage, limite = MAX_BODY_BYTES): Promise<unknown> {
   const partes: Buffer[] = [];
   let tamanho = 0;
   for await (const p of req) {
     tamanho += (p as Buffer).length;
-    if (tamanho > MAX_BODY_BYTES) throw new HttpError(413, { motivo: "corpo_grande_demais" });
+    if (tamanho > limite) throw new HttpError(413, { motivo: "corpo_grande_demais" });
     partes.push(p as Buffer);
   }
   try { return JSON.parse(Buffer.concat(partes).toString("utf8") || "{}"); }
@@ -300,10 +409,16 @@ function validar<T>(schema: z.ZodType<T>, dado: unknown): T {
   return r.data;
 }
 
+const conectarSchema = z.object({ telefone: z.string().regex(/^\d{11,15}$/).optional() });
 const verificarSchema = z.object({ telefone: z.string().trim().min(8).max(20) });
 const enviarSchema = z.object({
   jid: z.string().regex(/^\d+@(s\.whatsapp\.net|lid)$/),
   texto: z.string().trim().min(1).max(4000),
+});
+const audioSchema = z.object({
+  jid: z.string().regex(/^\d+@(s\.whatsapp\.net|lid)$/),
+  base64: z.string().min(100),
+  mimetype: z.string().default("audio/ogg; codecs=opus"),
 });
 
 async function tratar(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -311,14 +426,15 @@ async function tratar(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method === "GET" && url.pathname === "/saude") return responder(res, 200, { ok: true });
   if (!autorizado(req)) return responder(res, 401, { motivo: "nao_autorizado" });
 
-  if (req.method === "GET" && url.pathname === "/estado") return responder(res, 200, { estado, qr, numero });
+  if (req.method === "GET" && url.pathname === "/estado") return responder(res, 200, situacao());
   if (req.method === "POST" && url.pathname === "/conectar") {
-    await conectar();
-    return responder(res, 200, { estado, qr, numero });
+    const { telefone } = validar(conectarSchema, await lerJson(req));
+    await (telefone ? conectarComCodigo(telefone) : conectar());
+    return responder(res, 200, situacao());
   }
   if (req.method === "POST" && url.pathname === "/desconectar") {
     await desconectar();
-    return responder(res, 200, { estado, qr, numero });
+    return responder(res, 200, situacao());
   }
   if (req.method === "POST" && url.pathname === "/verificar") {
     const { telefone } = validar(verificarSchema, await lerJson(req));
@@ -327,6 +443,10 @@ async function tratar(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method === "POST" && url.pathname === "/enviar") {
     const { jid, texto } = validar(enviarSchema, await lerJson(req));
     return responder(res, 200, await enviar(jid, texto));
+  }
+  if (req.method === "POST" && url.pathname === "/enviar-audio") {
+    const { jid, base64, mimetype } = validar(audioSchema, await lerJson(req, MAX_AUDIO_BYTES));
+    return responder(res, 200, await enviarAudio(jid, base64, mimetype));
   }
   return responder(res, 404, { motivo: "rota_inexistente" });
 }
@@ -343,7 +463,7 @@ server.headersTimeout = 30_000;
 server.listen(PORT, HOST, async () => {
   console.log(`[whatsapp] ouvindo em http://${HOST}:${PORT} · Garimpo em ${APP_URL}`);
   if (!TOKEN) console.warn("[whatsapp] WHATSAPP_TOKEN não definido: todas as rotas com token responderão 401.");
-  if (await temSessaoSalva()) void conectar();
+  if ((await sessaoSalva()) === "pareada") void conectar();
 });
 
 async function desligar() {

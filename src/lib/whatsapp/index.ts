@@ -10,31 +10,57 @@ import { variantes } from "@/lib/telefone";
  */
 
 export type Estado = "sem_configuracao" | "fora_do_ar" | "desconectado" | "aguardando_qr" | "reconectando" | "conectado";
-export type Situacao = { provedor: string | null; estado: Estado; qr: string | null; numero: string | null; detalhe?: string };
+export type Situacao = { provedor: string | null; estado: Estado; qr: string | null; numero: string | null; codigo?: string | null; pareando?: string | null; detalhe?: string };
 
 export type ClienteWhatsapp = {
   id: string;
   situacao(): Promise<Situacao>;
   /** Pede o QR (Baileys, Evolution, Z-API). */
   conectar?(): Promise<Situacao>;
+  /** Conecta sem QR: pede o código de 8 caracteres para digitar no celular desse número. */
+  conectarComCodigo?(numero: string): Promise<Situacao>;
   desconectar?(): Promise<Situacao>;
   /** Destino aceito pelo WhatsApp (JID ou número); null = o número não tem WhatsApp. */
   verificar(numero: string): Promise<string | null>;
   enviar(destino: string, texto: string, opcoes: { primeira: boolean }): Promise<{ id: string; em: Date }>;
+  /** Nota de voz (ogg/opus), como se tivesse gravado no celular. */
+  enviarAudio(destino: string, audio: Buffer, mime: string): Promise<{ id: string; em: Date }>;
 };
 
-export class WhatsappIndisponivel extends Error {}
+export class WhatsappIndisponivel extends Error {
+  /** `naoSaiu`: o pedido nem chegou ao provedor, então nada foi enviado. */
+  constructor(
+    mensagem: string,
+    readonly naoSaiu = false,
+  ) {
+    super(mensagem);
+  }
+}
+
+class ErroProvedor extends Error {
+  constructor(
+    mensagem: string,
+    readonly status: number,
+  ) {
+    super(mensagem);
+  }
+}
+
+/** Há certeza de que a mensagem não saiu? Tempo esgotado e erro 5xx deixam dúvida. */
+export const certezaQueNaoSaiu = (e: unknown) => (e instanceof WhatsappIndisponivel && e.naoSaiu) || (e instanceof ErroProvedor && e.status < 500);
+
+const SEM_CONEXAO = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
 
 async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   let r: Response;
   try {
     r = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 20_000), cache: "no-store" });
   } catch (e) {
-    throw new WhatsappIndisponivel(`Sem resposta de ${new URL(url).host}: ${e instanceof Error ? e.message : e}`);
+    throw new WhatsappIndisponivel(`Sem resposta de ${new URL(url).host}: ${e instanceof Error ? e.message : e}`, SEM_CONEXAO.includes((e as { cause?: { code?: string } })?.cause?.code ?? ""));
   }
   const texto = await r.text();
-  if (r.status === 409) throw new WhatsappIndisponivel("WhatsApp desconectado");
-  if (!r.ok) throw new Error(`${new URL(url).host} respondeu ${r.status}: ${texto.slice(0, 240)}`);
+  if (r.status === 409) throw new WhatsappIndisponivel("WhatsApp desconectado", true);
+  if (!r.ok) throw new ErroProvedor(`${new URL(url).host} respondeu ${r.status}: ${texto.slice(0, 240)}`, r.status);
   return (texto ? JSON.parse(texto) : {}) as T;
 }
 
@@ -46,7 +72,7 @@ const fora = (p: string, detalhe: string): Situacao => ({ provedor: p, estado: "
 function baileys(v: Valores): ClienteWhatsapp {
   const base = sem(String(v.url || "http://127.0.0.1:4320"));
   const h = { "content-type": "application/json", "x-whatsapp-token": String(v.token || "") };
-  const situ = (s: { estado: Estado; qr: string | null; numero: string | null }): Situacao => ({ provedor: "baileys", ...s });
+  const situ = (s: Omit<Situacao, "provedor">): Situacao => ({ provedor: "baileys", ...s });
   return {
     id: "baileys",
     async situacao() {
@@ -57,6 +83,7 @@ function baileys(v: Valores): ClienteWhatsapp {
       }
     },
     conectar: async () => situ(await http(`${base}/conectar`, { method: "POST", headers: h, body: "{}" })),
+    conectarComCodigo: async (telefone) => situ(await http(`${base}/conectar`, { method: "POST", headers: h, body: JSON.stringify({ telefone }), timeoutMs: 30_000 })),
     desconectar: async () => situ(await http(`${base}/desconectar`, { method: "POST", headers: h, body: "{}" })),
     async verificar(numero) {
       const r = await http<{ achado: { jid: string } | null }>(`${base}/verificar`, { method: "POST", headers: h, body: JSON.stringify({ telefone: numero }), timeoutMs: 30_000 });
@@ -64,6 +91,10 @@ function baileys(v: Valores): ClienteWhatsapp {
     },
     async enviar(destino, texto) {
       const r = await http<{ id: string; em: string }>(`${base}/enviar`, { method: "POST", headers: h, body: JSON.stringify({ jid: destino, texto }), timeoutMs: 45_000 });
+      return { id: r.id, em: new Date(r.em) };
+    },
+    async enviarAudio(destino, audio, mime) {
+      const r = await http<{ id: string; em: string }>(`${base}/enviar-audio`, { method: "POST", headers: h, body: JSON.stringify({ jid: destino, base64: audio.toString("base64"), mimetype: mime }), timeoutMs: 90_000 });
       return { id: r.id, em: new Date(r.em) };
     },
   };
@@ -112,6 +143,16 @@ function evolution(v: Valores): ClienteWhatsapp {
       if (!r.key?.id) throw new Error("A Evolution não devolveu o id da mensagem");
       return { id: r.key.id, em: new Date() };
     },
+    async enviarAudio(destino, audio) {
+      const r = await http<{ key?: { id?: string } }>(`${base}/message/sendWhatsAppAudio/${inst}`, {
+        method: "POST",
+        headers: h,
+        body: JSON.stringify({ number: destino.split("@")[0], audio: audio.toString("base64"), encoding: true, delay: 3000 }),
+        timeoutMs: 90_000,
+      });
+      if (!r.key?.id) throw new Error("A Evolution não devolveu o id do áudio");
+      return { id: r.key.id, em: new Date() };
+    },
   };
 }
 
@@ -143,6 +184,18 @@ function meta(v: Valores): ClienteWhatsapp {
       const r = await http<{ messages?: { id: string }[] }>(`${GRAPH}/${pid}/messages`, { method: "POST", headers: h, body: JSON.stringify(corpo) });
       const id = r.messages?.[0]?.id;
       if (!id) throw new Error("A Meta não devolveu o id da mensagem");
+      return { id, em: new Date() };
+    },
+    async enviarAudio(destino, audio) {
+      const f = new FormData();
+      f.append("messaging_product", "whatsapp");
+      f.append("type", "audio/ogg");
+      f.append("file", new Blob([new Uint8Array(audio)], { type: "audio/ogg" }), "voz.ogg");
+      const up = await http<{ id?: string }>(`${GRAPH}/${pid}/media`, { method: "POST", headers: { authorization: `Bearer ${v.token}` }, body: f, timeoutMs: 60_000 });
+      if (!up.id) throw new Error("A Meta não aceitou o áudio");
+      const r = await http<{ messages?: { id: string }[] }>(`${GRAPH}/${pid}/messages`, { method: "POST", headers: h, body: JSON.stringify({ messaging_product: "whatsapp", to: destino, type: "audio", audio: { id: up.id } }) });
+      const id = r.messages?.[0]?.id;
+      if (!id) throw new Error("A Meta não devolveu o id do áudio");
       return { id, em: new Date() };
     },
   };
@@ -192,6 +245,17 @@ function zapi(v: Valores): ClienteWhatsapp {
       if (!id) throw new Error("A Z-API não devolveu o id da mensagem");
       return { id, em: new Date() };
     },
+    async enviarAudio(destino, audio) {
+      const r = await http<{ messageId?: string; id?: string; zaapId?: string }>(`${base}/send-audio`, {
+        method: "POST",
+        headers: h,
+        body: JSON.stringify({ phone: destino, audio: `data:audio/ogg;base64,${audio.toString("base64")}`, waveform: true, delayMessage: 3 }),
+        timeoutMs: 90_000,
+      });
+      const id = r.messageId ?? r.id ?? r.zaapId;
+      if (!id) throw new Error("A Z-API não devolveu o id do áudio");
+      return { id, em: new Date() };
+    },
   };
 }
 
@@ -225,4 +289,8 @@ export type Recebida = {
   deMim: boolean;
   texto: string;
   em: Date;
+  /** Nome que a pessoa pôs no WhatsApp (quando o provedor manda). */
+  nome?: string | null;
+  /** Áudio da mensagem: os bytes, ou como buscá-los. Vira arquivo + transcrição. */
+  audio?: { base64?: string; buscar?: () => Promise<Buffer>; mime?: string | null } | null;
 };

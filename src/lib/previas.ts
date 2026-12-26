@@ -35,11 +35,23 @@ export async function gerarPrevia(negocioId: string, modeloId: string, valores: 
   });
   await registrarEvento({ negocioId: n.id, ...autor, tipo: "PREVIA_GERADA", texto: `Prévia gerada com o modelo "${m.nome}"` });
   await avancarEtapa(n.id, "PREVIA_PRONTA", autor);
+  // Cloudflare Pages com "publicar sozinho": a prévia já nasce no ar lá (falha não impede a prévia local).
+  try {
+    const cf = await import("@/lib/cloudflare-pages");
+    if ((await cf.configPages())?.automatico) {
+      const { link } = await cf.publicarPrevia(previa.id);
+      return { ...previa, linkPublico: link };
+    }
+  } catch (e) {
+    await registrarEvento({ negocioId: n.id, ...autor, tipo: "NOTA", texto: `Não publiquei a prévia no Cloudflare: ${e instanceof Error ? e.message : String(e)}` }).catch(() => null);
+  }
   return previa;
 }
 
 export async function linkDaPrevia(slug: string, req?: Request) {
-  return `${await enderecoPublico(req)}/p/${slug}`;
+  // Publicada no Cloudflare Pages: o cliente recebe o link de lá.
+  const p = await db.previa.findUnique({ where: { slug }, select: { linkPublico: true } });
+  return p?.linkPublico || `${await enderecoPublico(req)}/p/${slug}`;
 }
 
 /** HTML final da prévia (null se não existe; "expirada" depois do prazo). */

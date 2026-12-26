@@ -6,10 +6,12 @@ import { Cabecalho, Caixa, quando, Vazio } from "@/components/ui";
 import { enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { marcacoes } from "@/lib/modelos";
+import { garantirModelosProntos } from "@/lib/semente";
 
 export const metadata = { title: "Prévias e modelos" };
 
 export default async function Previas() {
+  await garantirModelosProntos();
   const [modelos, previas, base] = await Promise.all([
     db.modelo.findMany({ orderBy: { atualizadoEm: "desc" }, include: { _count: { select: { previas: true } } } }),
     db.previa.findMany({ orderBy: { criadoEm: "desc" }, take: 40, include: { negocio: { select: { id: true, nome: true } }, modelo: { select: { nome: true } } } }),
@@ -79,7 +81,7 @@ export default async function Previas() {
                       <a href={`/p/${p.slug}`} target="_blank" rel="noreferrer" className="btn btn-linha btn-sm">
                         Abrir
                       </a>
-                      <Copiar texto={`${base}/p/${p.slug}`} rotulo="Link" />
+                      <Copiar texto={p.linkPublico || `${base}/p/${p.slug}`} rotulo={p.linkPublico ? "Link (Cloudflare)" : "Link"} />
                     </span>
                   </td>
                 </tr>

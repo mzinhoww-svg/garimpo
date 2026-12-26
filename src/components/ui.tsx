@@ -3,8 +3,20 @@ import type { ReactNode } from "react";
 
 import { Icone, type NomeIcone } from "@/components/icones";
 
-/** Cabeçalho de página: sobrelinha, título grande, uma linha do que ela faz e as ações. */
-export function Cabecalho({ titulo, sub, acoes, voltar, sobre }: { titulo: ReactNode; sub?: ReactNode; acoes?: ReactNode; voltar?: { href: string; texto: string }; sobre?: string }) {
+/**
+ * Cabeçalho de página. Nas telas do menu o nome já está na barra do topo (estilo Zapflow):
+ * aqui fica só a linha do que a tela faz e as ações. Em telas internas (com "voltar"), o título aparece.
+ */
+export function Cabecalho({ titulo, sub, acoes, voltar }: { titulo: ReactNode; sub?: ReactNode; acoes?: ReactNode; voltar?: { href: string; texto: string }; sobre?: string }) {
+  if (!voltar) {
+    if (!sub && !acoes) return null;
+    return (
+      <header className="mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        {sub ? <p className="max-w-[72ch] text-[15px] text-tinta-3">{sub}</p> : <span />}
+        {acoes && <div className="flex flex-wrap items-center gap-2">{acoes}</div>}
+      </header>
+    );
+  }
   return (
     <header className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0">
@@ -13,7 +25,6 @@ export function Cabecalho({ titulo, sub, acoes, voltar, sobre }: { titulo: React
             <span aria-hidden>←</span> {voltar.texto}
           </Link>
         )}
-        {sobre && !voltar && <p className="sobrelinha mb-2">{sobre}</p>}
         <h1 className="text-[30px] leading-[1.05] sm:text-[36px]">{titulo}</h1>
         {sub && <p className="mt-2.5 max-w-[64ch] text-[15px] text-tinta-3">{sub}</p>}
       </div>

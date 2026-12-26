@@ -16,7 +16,7 @@ Você opera a prospecção de ponta a ponta pelo sistema. As skills 01 a 08 dize
 Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centavos.
 
 ## Rotina do dia (nesta ordem)
-1. **Responder quem respondeu.** `GET /api/v1/conversas/novas?desde=<última vez>`. Para cada resposta: leia a ficha (`GET /api/v1/negocios/{id}`), escreva seguindo as skills 03 e 04, confira em `POST /api/v1/lista-negra/checar` e envie em `POST /api/v1/conversas/enviar`.
+1. **Responder quem respondeu.** `GET /api/v1/conversas/novas?desde=<última vez>`. Para cada resposta: leia a ficha (`GET /api/v1/negocios/{id}`), escreva seguindo as skills 03 e 04, confira em `POST /api/v1/lista-negra/checar` e envie em `POST /api/v1/conversas/enviar`. Resposta com `midia: "audio"` traz o que a pessoa falou em `transcricao`: responda ao conteúdo, sem comentar que era áudio. Se a IA interna estiver ligada (`GET /api/v1/conversas/ia`, modo diferente de `desligado`), não responda por cima dela: revise os rascunhos em `GET /api/v1/conversas/rascunhos`.
 2. **Achar negócios novos.** `POST /api/v1/rastro` com `{ "tipo": "...", "cidade": "...", "limite": 5, "adicionar": true }`. Ele já pula quem está na esteira. Prefira quem tem nota alta e **não tem site**.
 3. **Pesquisar antes de abordar** (skill 02). Anote o que achou: `POST /api/v1/negocios/{id}/notas`.
 4. **Gerar a prévia.** `GET /api/v1/modelos` → escolha o modelo que combina com o nicho → `POST /api/v1/previas { negocioId, modeloId, valores }`. Use o `link` devolvido.
@@ -32,7 +32,10 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 | `limite_diario` | Pare de enviar até amanhã. |
 | `espacamento` | Espere até `liberaEm` para a próxima primeira mensagem. Pode responder conversas em andamento. |
 | `lista_negra` | Reescreva sem os termos de `violacoes` e confira de novo. Nunca contorne. |
-| `conversa_parada` | A pessoa pediu para parar ou pediu um humano. Não envie nada. |
+| `pediu_parar` | O número pediu para não receber mensagens. Não envie nada, nem recadastre o negócio. |
+| `conversa_parada` | A pessoa pediu um humano, ficou em dúvida ou a conversa foi parada à mão. Não envie nada. |
+| `envio_incerto` | A mensagem pode ter saído. Não repita: peça ao dono para conferir no celular. |
+| `envio_em_andamento` | Já há uma mensagem saindo para este negócio. Espere. |
 | `sem_whatsapp` | Descarte com motivo `sem_whatsapp` ou ache outro contato. |
 | `desconectado` | O WhatsApp caiu. Avise o dono com uma nota e pare. |
 
@@ -46,3 +49,7 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 - Achou um vício de texto? `POST /api/v1/lista-negra`.
 - Aprendeu uma abordagem que funciona num nicho? `POST /api/v1/skills` com uma skill nova (ex.: `abordagem-clinicas`).
 - Tem um HTML de página melhor? `POST /api/v1/modelos` com `{{nome}}`, `{{cidade}}`… no lugar dos textos.
+
+## Custos
+
+No fim de cada rodada, reporte o que você gastou em `POST /api/v1/custos` com `{ "modelo": "<o modelo que você usou>", "tokensEntrada": n, "tokensSaida": n, "custoUsd": <se souber>, "descricao": "<o que fez>" }`. O dono vê em Custos quanto cada agente custa. Antes de rodadas grandes, confira `GET /api/v1/travas`: se o teto de gasto ou o horário de envio estiverem ligados, respeite.

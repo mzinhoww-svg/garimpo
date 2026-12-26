@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ativarConexao, removerConexao, salvarConexao } from "@/acoes/conexoes";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel } from "@/components/gaveta";
+import { GuiaTokenCloudflare } from "@/components/guia-cloudflare";
 import { BotaoTestar } from "@/components/testar";
 import { LogoMarca } from "@/components/marcas";
 import { Campo } from "@/components/ui";
@@ -21,7 +22,9 @@ export function Integracao({ grupoId, resumo, escolhido, hrefDe, proximo, webhoo
   const g = pegarGrupo(grupoId);
   const atual = g.provedores.find((p) => p.id === (escolhido ?? resumo.ativo)) ?? g.provedores[0];
   const salvo = resumo.provedores[atual.id];
-  const ligado = resumo.ativo === atual.id;
+  // No Rastro não existe "a" fonte ativa: todas as salvas buscam juntas e os repetidos viram um.
+  const todasJuntas = grupoId === "rastro";
+  const ligado = todasJuntas ? !!salvo : resumo.ativo === atual.id;
   const preenchidos = atual.campos.filter((c) => salvo?.[c.id]?.preenchido);
 
   return (
@@ -30,7 +33,7 @@ export function Integracao({ grupoId, resumo, escolhido, hrefDe, proximo, webhoo
         <div role="tablist" aria-label={g.pergunta} className="escalonado grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {g.provedores.map((p) => {
             const sel = p.id === atual.id;
-            const emUso = resumo.ativo === p.id;
+            const emUso = todasJuntas ? !!resumo.provedores[p.id] : resumo.ativo === p.id;
             return (
               <Link
                 key={p.id}
@@ -76,7 +79,7 @@ export function Integracao({ grupoId, resumo, escolhido, hrefDe, proximo, webhoo
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            {salvo && !ligado && (
+            {salvo && !ligado && !todasJuntas && (
               <form action={ativarConexao.bind(null, grupoId, atual.id)}>
                 <button className="btn btn-acao btn-sm">Usar este</button>
               </form>
@@ -110,6 +113,12 @@ export function Integracao({ grupoId, resumo, escolhido, hrefDe, proximo, webhoo
         )}
       </section>
 
+      {atual.id === "cloudflare_pages" && (
+        <Expansivel icone="livro" titulo="Como criar o token (passo a passo)" resumo="O que marcar no Cloudflare, com o desenho da tela" acao="Ver" aberto={!salvo}>
+          <GuiaTokenCloudflare />
+        </Expansivel>
+      )}
+
       <Expansivel
         key={atual.id}
         icone="cadeado"
@@ -137,7 +146,15 @@ export function Integracao({ grupoId, resumo, escolhido, hrefDe, proximo, webhoo
                     placeholder={c.secreto && salvo?.[c.id]?.preenchido ? salvo[c.id].mostra : c.exemplo}
                     autoComplete="off"
                     spellCheck={false}
+                    list={c.sugestoes ? `sug-${grupoId}-${atual.id}-${c.id}` : undefined}
                   />
+                  {c.sugestoes && (
+                    <datalist id={`sug-${grupoId}-${atual.id}-${c.id}`}>
+                      {c.sugestoes.map((x) => (
+                        <option key={x} value={x} />
+                      ))}
+                    </datalist>
+                  )}
                 </Campo>
               ),
             )}

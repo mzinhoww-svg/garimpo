@@ -92,8 +92,8 @@ export function TelaAcesso({ nomeSistema, titulo, sub, children }: { nomeSistema
         </div>
         <p className="text-center text-[12px] text-tinta-3">
           Projeto aberto, grátis para sempre. O pedágio é seguir o{" "}
-          <a href="https://x.com/mongarde_" target="_blank" rel="noreferrer" className="link">
-            @mongarde_
+          <a href="https://x.com/mongarde" target="_blank" rel="noreferrer" className="link">
+            @mongarde
           </a>
           .
         </p>

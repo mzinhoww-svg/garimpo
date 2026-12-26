@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import { importarPedidosAntigos, pediuParar } from "@/lib/bloqueios";
 import { db } from "@/lib/db";
 import { NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { normalizarNumero, variantes } from "@/lib/telefone";
@@ -10,7 +11,21 @@ type Cliente = Prisma.TransactionClient | typeof db;
 export type Autor = { agente: string; agenteNome?: string | null };
 
 export async function registrarEvento(
-  e: { negocioId: string; tipo: string; texto: string; externoId?: string | null; porAgente?: boolean; automatica?: boolean; criadoEm?: Date } & Autor,
+  e: {
+    negocioId: string;
+    tipo: string;
+    texto: string;
+    externoId?: string | null;
+    porAgente?: boolean;
+    automatica?: boolean;
+    criadoEm?: Date;
+    midia?: string | null;
+    midiaArquivo?: string | null;
+    transcricao?: string | null;
+    porIa?: boolean;
+    tokens?: number | null;
+    lidaEm?: Date | null;
+  } & Autor,
   c: Cliente = db,
 ) {
   return c.evento.create({
@@ -23,6 +38,12 @@ export async function registrarEvento(
       externoId: e.externoId ?? null,
       porAgente: e.porAgente ?? false,
       automatica: e.automatica ?? false,
+      midia: e.midia ?? null,
+      midiaArquivo: e.midiaArquivo ?? null,
+      transcricao: e.transcricao?.slice(0, 8000) ?? null,
+      porIa: e.porIa ?? false,
+      tokens: e.tokens ?? null,
+      lidaEm: e.lidaEm ?? null,
       ...(e.criadoEm ? { criadoEm: e.criadoEm } : {}),
     },
   });
@@ -91,8 +112,11 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
     const existe = await db.negocio.findFirst({ where: { OR: ou }, select: { id: true, nome: true } });
     if (existe) return { negocio: existe, novo: false };
   }
+  await importarPedidosAntigos();
+  const parou = await pediuParar({ whatsapp });
   const n = await db.negocio.create({
     data: {
+      conversaPausada: !!parou,
       nome: dados.nome.trim().slice(0, 200),
       whatsapp,
       telefone: dados.telefone ?? null,
@@ -113,6 +137,7 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
     select: { id: true, nome: true },
   });
   await registrarEvento({ negocioId: n.id, ...autor, tipo: "NEGOCIO_CRIADO", texto: `Entrou na esteira${dados.cidade ? ` (${dados.cidade})` : ""}` });
+  if (parou) await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "NOTA", texto: "Este número já tinha pedido para não receber mensagens. Conversa parada." });
   return { negocio: n, novo: true };
 }
 

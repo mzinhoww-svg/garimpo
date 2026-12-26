@@ -4,7 +4,7 @@ import { Policial } from "@/components/policial";
 export const metadata = { title: "Pedágio" };
 
 const ITENS: ItemPedagio[] = [
-  { id: "x", marca: "x", titulo: "Seguir o @mongarde_ no X", texto: "É onde saem as próximas ferramentas e as skills novas.", acao: "Seguir", link: "https://x.com/mongarde_" },
+  { id: "x", marca: "x", titulo: "Seguir o @mongarde no X", texto: "É onde saem as próximas ferramentas e as skills novas.", acao: "Seguir", link: "https://x.com/mongarde" },
   { id: "mvd", marca: "mamaevireidev", titulo: "Pôr o seu projeto no ranking", texto: "Cadastre o que você está construindo no mamaevireidev.com.br.", acao: "Cadastrar", link: "https://mamaevireidev.com.br" },
   {
     id: "clara",
@@ -14,6 +14,7 @@ const ITENS: ItemPedagio[] = [
     acao: "Ajudar",
     link: "https://github.com/cesaroeduardo/clara-finance?utm_source=mamaevireidev&utm_medium=ranking&utm_campaign=clara-finance&mvd_cid=zVTQdltE9CLQS7Yf",
   },
+  { id: "deidegraca", marca: "deidegraca", titulo: "Visitar o deidegraca.com.br", texto: "Dá uma passada lá: é rapidinho e ajuda muito.", acao: "Visitar", link: "https://deidegraca.com.br" },
   { id: "grupo", marca: "whatsapp", titulo: "Entrar na comunidade do X", texto: "O grupo no WhatsApp de quem constrói em público.", acao: "Entrar", link: "https://chat.whatsapp.com/GBKvnYBUEaaBqsJtzibh4r?s=cl&p=i&iam=2" },
 ];
 

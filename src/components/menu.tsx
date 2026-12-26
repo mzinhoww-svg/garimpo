@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronLeft, LogOut } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -80,14 +80,18 @@ export function Menu({
         </span>
       </div>
 
-      {!mini && <StatusCard conexoes={conexoes} />}
+      {/* Em tela baixa o cartão de conexões sai, para os itens do menu caberem */}
+      {!mini && (
+        <div className="[@media(max-height:780px)]:hidden">
+          <StatusCard conexoes={conexoes} />
+        </div>
+      )}
 
       <Navegacao grupos={grupos} ativo={ativo} caminho={caminho} mini={mini} />
 
       <div className={`border-t border-linha/80 ${mini ? "flex flex-col items-center gap-2 px-2 py-3" : "p-3"}`}>
         {mini ? (
           <>
-            <Tema mini />
             <form action={sair}>
               <button className="grid h-9 w-9 place-items-center rounded-[10px] text-tinta-3 hover:bg-rebaixo hover:text-tinta" aria-label="Sair" title="Sair">
                 <LogOut className="h-4 w-4" />
@@ -107,9 +111,6 @@ export function Menu({
                   <LogOut className="h-4 w-4" />
                 </button>
               </form>
-            </div>
-            <div className="mt-2.5">
-              <Tema />
             </div>
           </div>
         )}
@@ -184,61 +185,6 @@ function StatusCard({ conexoes }: { conexoes: StatusConexoes }) {
   );
 }
 
-/** Tema: sistema, claro ou escuro. */
-function Tema({ mini = false }: { mini?: boolean }) {
-  const [tema, setTema] = useState<string>("sistema");
-  useEffect(() => {
-    try {
-      setTema(localStorage.getItem("garimpo:tema") ?? "sistema");
-    } catch {
-      /* sem armazenamento */
-    }
-  }, []);
-  const aplicar = (t: string) => {
-    setTema(t);
-    try {
-      if (t === "sistema") {
-        localStorage.removeItem("garimpo:tema");
-        delete document.documentElement.dataset.tema;
-      } else {
-        localStorage.setItem("garimpo:tema", t);
-        document.documentElement.dataset.tema = t;
-      }
-    } catch {
-      /* sem armazenamento */
-    }
-  };
-  const opcoes = [
-    { id: "sistema", nome: "Tema do sistema", Ic: Monitor },
-    { id: "claro", nome: "Tema claro", Ic: Sun },
-    { id: "escuro", nome: "Tema escuro", Ic: Moon },
-  ];
-  if (mini) {
-    const i = opcoes.findIndex((o) => o.id === tema);
-    const prox = opcoes[(i + 1) % opcoes.length];
-    const Atual = opcoes[i < 0 ? 0 : i].Ic;
-    return (
-      <button onClick={() => aplicar(prox.id)} className="grid h-9 w-9 place-items-center rounded-[10px] text-tinta-3 hover:bg-rebaixo hover:text-tinta" aria-label={`Trocar para ${prox.nome}`} title={prox.nome}>
-        <Atual className="h-4 w-4" />
-      </button>
-    );
-  }
-  return (
-    <div className="relative grid grid-cols-3 rounded-[10px] bg-rebaixo p-0.5" role="radiogroup" aria-label="Tema">
-      <span
-        aria-hidden
-        className="indicador-menu absolute bottom-0.5 left-0.5 top-0.5 w-[calc((100%-4px)/3)] rounded-[8px] bg-superficie shadow-[var(--sombra)]"
-        style={{ transform: `translateX(${Math.max(0, opcoes.findIndex((o) => o.id === tema)) * 100}%)` }}
-      />
-      {opcoes.map(({ id, nome, Ic }) => (
-        <button key={id} role="radio" aria-checked={tema === id} aria-label={nome} title={nome} onClick={() => aplicar(id)} className={`relative grid h-7 place-items-center rounded-[8px] transition-colors ${tema === id ? "text-tinta" : "text-tinta-3 hover:text-tinta"}`}>
-          <Ic className="h-3.5 w-3.5" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** Marca estática (aba, página de pagamento): o mascote no quadrado grafite. */
 export function Marca({ tamanho = 22 }: { tamanho?: number }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -252,6 +198,8 @@ export function Marca({ tamanho = 22 }: { tamanho?: number }) {
 function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (href: string) => boolean; caminho: string; mini: boolean }) {
   const caixa = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ y: number; h: number } | null>(null);
+  // Recolhido, o nome aparece numa etiqueta "fixed": assim a lista pode rolar sem cortar a etiqueta.
+  const [etiqueta, setEtiqueta] = useState<{ nome: string; top: number; left: number } | null>(null);
   const pedagioPendente = usePedagioPendente();
   useLayoutEffect(() => {
     const medir = () => {
@@ -261,13 +209,20 @@ function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (
       const a = el.getBoundingClientRect();
       const b = base.getBoundingClientRect();
       setPos({ y: a.top - b.top, h: a.height });
+      // O item da tela atual nunca fica escondido: rola a lista até ele, se precisar.
+      const lista = base.closest("nav");
+      if (lista && lista.scrollHeight > lista.clientHeight) {
+        const l = lista.getBoundingClientRect();
+        if (a.top < l.top + 8) lista.scrollTop -= l.top + 8 - a.top;
+        else if (a.bottom > l.bottom - 8) lista.scrollTop += a.bottom - (l.bottom - 8);
+      }
     };
     medir();
     const t = setTimeout(medir, 320);
     return () => clearTimeout(t);
   }, [caminho, mini]);
   return (
-    <nav className={`min-h-0 flex-1 pb-4 ${mini ? "overflow-visible px-2.5" : "overflow-y-auto overflow-x-hidden px-3"}`} aria-label="Seções">
+    <nav className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-4 ${mini ? "px-2.5" : "px-3"}`} aria-label="Seções" onScroll={() => setEtiqueta(null)}>
       <div ref={caixa} className="relative">
         <span
           aria-hidden
@@ -277,7 +232,7 @@ function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (
           <span className="absolute inset-y-2.5 left-0 w-[3px] rounded-r-full bg-info" />
         </span>
         {grupos.map((g) => (
-          <div key={g.nome} className="mt-5 first:mt-3">
+          <div key={g.nome} className="mt-5 first:mt-3 [@media(max-height:780px)]:mt-3">
             {mini ? (
               <span aria-hidden className="mx-auto mb-2 block h-px w-6 bg-linha-forte" />
             ) : (
@@ -290,12 +245,24 @@ function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (
               {g.itens.map((i) => {
                 const sim = ativo(i.href);
                 return (
-                  <li key={i.href} className="group/item relative">
+                  <li
+                    key={i.href}
+                    className="group/item relative"
+                    onMouseEnter={
+                      mini
+                        ? (e) => {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            setEtiqueta({ nome: i.nome, top: r.top + r.height / 2, left: r.right + 12 });
+                          }
+                        : undefined
+                    }
+                    onMouseLeave={mini ? () => setEtiqueta(null) : undefined}
+                  >
                     <Link
                       href={i.href}
                       aria-current={sim ? "page" : undefined}
                       aria-label={mini ? i.nome : undefined}
-                      className={`relative flex h-10 items-center rounded-[12px] text-[14px] transition-colors duration-200 ${mini ? "justify-center" : "gap-3 px-2.5"} ${sim ? "font-semibold text-tinta" : "font-medium text-tinta-2 hover:bg-rebaixo/70 hover:text-tinta"}`}
+                      className={`relative flex h-10 items-center rounded-[12px] text-[14px] [@media(max-height:780px)]:h-9 transition-colors duration-200 ${mini ? "justify-center" : "gap-3 px-2.5"} ${sim ? "font-semibold text-tinta" : "font-medium text-tinta-2 hover:bg-rebaixo/70 hover:text-tinta"}`}
                     >
                       <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition-colors duration-200 ${sim ? "bg-tinta text-fundo" : "text-tinta-3 group-hover/item:text-tinta"}`}>
                         <Icone nome={i.icone} className="h-[17px] w-[17px]" />
@@ -310,11 +277,6 @@ function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (
                         ))}
                       {mini && i.href === "/pedagio" && pedagioPendente ? <span className="pulso absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#e3ad35]" /> : null}
                     </Link>
-                    {mini && (
-                      <span className="etiqueta pointer-events-none absolute left-[calc(100%+12px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-tinta px-2.5 py-1.5 text-[12px] font-semibold text-fundo opacity-0 shadow-[var(--sombra-alta)] group-hover/item:opacity-100">
-                        {i.nome}
-                      </span>
-                    )}
                   </li>
                 );
               })}
@@ -322,6 +284,11 @@ function Navegacao({ grupos, ativo, caminho, mini }: { grupos: Grupo[]; ativo: (
           </div>
         ))}
       </div>
+      {mini && etiqueta && (
+        <span className="pointer-events-none fixed z-[60] -translate-y-1/2 whitespace-nowrap rounded-lg bg-tinta px-2.5 py-1.5 text-[12px] font-semibold text-fundo shadow-[var(--sombra-alta)]" style={{ top: etiqueta.top, left: etiqueta.left }}>
+          {etiqueta.nome}
+        </span>
+      )}
     </nav>
   );
 }
