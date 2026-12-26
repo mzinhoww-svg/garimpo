@@ -2,8 +2,8 @@ import { ArrowLeft, Bot, CheckCheck, ExternalLink, Mic, Pause, Play, Sparkles, T
 import Link from "next/link";
 
 import { apagarAvulsa, enviarNaAvulsa, salvarIa, virarNegocio } from "@/acoes/conversas";
-import { conectarWhatsapp, desconectarWhatsapp, enviarDoPainel, pausarConversa } from "@/acoes/operacao";
-import { Atualizar, Enviar, Form } from "@/components/cliente";
+import { conectarPorCodigo, conectarWhatsapp, desconectarWhatsapp, enviarDoPainel, pausarConversa } from "@/acoes/operacao";
+import { Atualizar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Escrever, RolarFim } from "@/components/conversa";
 import { Gaveta } from "@/components/gaveta";
 import { Icone } from "@/components/icones";
@@ -18,7 +18,7 @@ import { lerAgente } from "@/lib/ia/config";
 import { iaLigada } from "@/lib/ia/modelo";
 import { urlMidia } from "@/lib/midia";
 import { inicioDoDia } from "@/lib/regras";
-import { numeroLegivel } from "@/lib/telefone";
+import { formasDeParear, numeroLegivel } from "@/lib/telefone";
 import { transcricaoLigada, vozLigada } from "@/lib/voz";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
 
@@ -178,13 +178,29 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
         <div className="flex flex-wrap items-center gap-2">
           <span className={`selo h-9 gap-2 px-3.5 text-[13px] ${conectado ? "selo-ok" : s.estado === "aguardando_qr" ? "selo-alerta" : "selo-erro"}`}>
             <span className={`h-2 w-2 rounded-full ${conectado ? "bg-ok" : s.estado === "aguardando_qr" ? "bg-alerta" : "bg-erro"}`} />
-            {NOME_ESTADO[s.estado]}
+            {s.codigo ? "Esperando código" : NOME_ESTADO[s.estado]}
             {s.numero && <span className="num opacity-80">{s.numero}</span>}
           </span>
           <Gaveta rotulo="WhatsApp" icone="qr" botao="btn btn-linha" titulo="Conexão do WhatsApp" descricao={s.provedor ? `Provedor: ${s.provedor}. Troque em Conexões.` : "Escolha um provedor em Conexões."}>
             <div className="flex flex-col items-start gap-4">
               {s.detalhe && <p className="text-[14px] text-tinta-3">{s.detalhe}</p>}
-              {s.qr ? (
+              {s.codigo ? (
+                <>
+                  <p className="num select-all text-[34px] font-semibold tracking-[0.12em]">{`${s.codigo.slice(0, 4)}-${s.codigo.slice(4)}`}</p>
+                  <Copiar texto={s.codigo} rotulo="Copiar código" />
+                  <p className="text-[14px] text-tinta-2">
+                    No celular do número {numeroLegivel(s.pareando)}: WhatsApp → Aparelhos conectados → Conectar aparelho → Conectar com número de telefone. Digite o código; ele vale por poucos minutos.
+                  </p>
+                  {formasDeParear(s.pareando)
+                    .filter((n) => n !== s.pareando)
+                    .map((n) => (
+                      <Form key={n} acao={conectarPorCodigo}>
+                        <input type="hidden" name="exato" value={n} />
+                        <Enviar className="btn btn-linha" pendente="Pedindo o código…">{`Recusou? Tentar com ${numeroLegivel(n)}`}</Enviar>
+                      </Form>
+                    ))}
+                </>
+              ) : s.qr ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={s.qr} alt="QR code do WhatsApp" width={280} height={280} className="rounded-2xl border border-linha bg-white p-3" />
@@ -202,9 +218,23 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
                   <button className="btn btn-linha">Desconectar este número</button>
                 </form>
               ) : s.estado !== "fora_do_ar" ? (
-                <Form acao={conectarWhatsapp}>
-                  <Enviar pendente="Pedindo o QR…">{s.qr ? "Gerar outro QR" : "Mostrar o QR code"}</Enviar>
-                </Form>
+                <>
+                  {!s.codigo && (
+                    <Form acao={conectarWhatsapp}>
+                      <Enviar pendente="Pedindo o QR…">{s.qr ? "Gerar outro QR" : "Mostrar o QR code"}</Enviar>
+                    </Form>
+                  )}
+                  {s.provedor === "baileys" && s.estado !== "reconectando" && (
+                    <Form acao={conectarPorCodigo} className="flex w-full flex-col gap-3 border-t border-linha pt-4">
+                      <Campo rotulo={s.codigo ? "Pedir outro código" : "Sem outra tela para ler o QR? Conecte com um código"}>
+                        <input name="numero" type="tel" inputMode="tel" autoComplete="off" required className="campo" placeholder="(65) 99999-9999" />
+                      </Campo>
+                      <Enviar className="btn btn-linha self-start" pendente="Pedindo o código…">
+                        Conectar com código
+                      </Enviar>
+                    </Form>
+                  )}
+                </>
               ) : null}
             </div>
           </Gaveta>

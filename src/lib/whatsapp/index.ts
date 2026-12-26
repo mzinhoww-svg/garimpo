@@ -10,13 +10,15 @@ import { variantes } from "@/lib/telefone";
  */
 
 export type Estado = "sem_configuracao" | "fora_do_ar" | "desconectado" | "aguardando_qr" | "reconectando" | "conectado";
-export type Situacao = { provedor: string | null; estado: Estado; qr: string | null; numero: string | null; detalhe?: string };
+export type Situacao = { provedor: string | null; estado: Estado; qr: string | null; numero: string | null; codigo?: string | null; pareando?: string | null; detalhe?: string };
 
 export type ClienteWhatsapp = {
   id: string;
   situacao(): Promise<Situacao>;
   /** Pede o QR (Baileys, Evolution, Z-API). */
   conectar?(): Promise<Situacao>;
+  /** Conecta sem QR: pede o código de 8 caracteres para digitar no celular desse número. */
+  conectarComCodigo?(numero: string): Promise<Situacao>;
   desconectar?(): Promise<Situacao>;
   /** Destino aceito pelo WhatsApp (JID ou número); null = o número não tem WhatsApp. */
   verificar(numero: string): Promise<string | null>;
@@ -70,7 +72,7 @@ const fora = (p: string, detalhe: string): Situacao => ({ provedor: p, estado: "
 function baileys(v: Valores): ClienteWhatsapp {
   const base = sem(String(v.url || "http://127.0.0.1:4320"));
   const h = { "content-type": "application/json", "x-whatsapp-token": String(v.token || "") };
-  const situ = (s: { estado: Estado; qr: string | null; numero: string | null }): Situacao => ({ provedor: "baileys", ...s });
+  const situ = (s: Omit<Situacao, "provedor">): Situacao => ({ provedor: "baileys", ...s });
   return {
     id: "baileys",
     async situacao() {
@@ -81,6 +83,7 @@ function baileys(v: Valores): ClienteWhatsapp {
       }
     },
     conectar: async () => situ(await http(`${base}/conectar`, { method: "POST", headers: h, body: "{}" })),
+    conectarComCodigo: async (telefone) => situ(await http(`${base}/conectar`, { method: "POST", headers: h, body: JSON.stringify({ telefone }), timeoutMs: 30_000 })),
     desconectar: async () => situ(await http(`${base}/desconectar`, { method: "POST", headers: h, body: "{}" })),
     async verificar(numero) {
       const r = await http<{ achado: { jid: string } | null }>(`${base}/verificar`, { method: "POST", headers: h, body: JSON.stringify({ telefone: numero }), timeoutMs: 30_000 });
