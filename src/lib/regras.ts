@@ -5,6 +5,23 @@
 
 const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+/**
+ * Aviso de recesso ou férias coletivas: longo, com as datas e o tom de comunicado. Pede as três
+ * coisas porque uma pessoa também escreve "estamos em recesso, mas me manda" e isso é resposta.
+ */
+function avisoDeRecesso(t: string): boolean {
+  const data = String.raw`\d{1,2}(?:/\d{1,2}(?:/\d{2,4})?|º? de [a-z]{4,9}(?: de \d{4})?)`;
+  return (
+    t.length > 120 &&
+    !t.includes("?") &&
+    /\b(?:recesso|ferias coletivas)\b/.test(t) &&
+    new RegExp(`\\b(?:de |do dia |entre )${data} (?:a|ate|e) (?:o dia )?${data}`).test(t) &&
+    /\b(?:prezad[oa]s?|informamos|agradece(?:mos)?|desejamos|(?:nesse|neste|durante (?:esse|este|o)) periodo|retorna(?:remos|ndo) (?:ao|aos|as))\b/.test(t) &&
+    !/\b(?:me (?:manda|mande|envia|envie|liga|ligue)|pode (?:mandar|enviar|ligar)|tenho interesse|gostei|quero|queria)\b/.test(t) &&
+    pedidoExplicito(t) === null
+  );
+}
+
 export function pareceAutomatica(corpo: string): boolean {
   const t = normalizar(corpo);
   const linkAgenda = /(?:https?:\/\/|www\.)\S*(?:topagenda|booksy|trinks|vagaro|agenda(?:click|pro)?|salao99|avec)\S*/i.test(corpo);
@@ -14,6 +31,7 @@ export function pareceAutomatica(corpo: string): boolean {
   const menu = /(?:^|\n)\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,}(?:\n\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,})+/i.test(t);
   return (
     /\b(mensagem automatica|resposta automatica|atendimento (automatico|virtual)|assistente virtual|seja (muito )?bem-vind[oa]|bem-vind[oa] (ao|a|a nossa|em)|como (posso|podemos) ajudar|agradece (o )?seu contato|obrigad[oa] por (entrar em contato|sua mensagem)|recebemos (sua|a sua) mensagem|sua mensagem (foi )?recebida|responderemos (em breve|assim que possivel)|retornaremos (em breve|assim que possivel)|logo (responderemos|retornaremos)|aguarde (um momento|nosso atendimento)|horario de (atendimento|funcionamento)|fora do horario|digite|escolha uma opcao|menu de opcoes|em breve (um|nosso) atendente|link para agendar|baixe? o app)\b/.test(t) ||
+    avisoDeRecesso(t.replace(/\s+/g, " ")) ||
     linkAgenda ||
     horario ||
     menu
