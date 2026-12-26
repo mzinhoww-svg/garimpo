@@ -64,6 +64,19 @@ const digitos = (s: string) => s.replace(/\D/g, "");
 // Sessão
 // ---------------------------------------------------------------------------
 
+/** Caiu e não voltou neste tempo: avisa o dono. Sessão encerrada avisa na hora. */
+const QUEDA_AVISA_MS = Number(process.env.WHATSAPP_QUEDA_MS || 5 * 60_000);
+let quedaTimer: NodeJS.Timeout | null = null;
+
+function vigiarQueda(codigo: number | undefined) {
+  quedaTimer ??= setTimeout(() => { void avisarApp("/api/whatsapp/queda", { motivo: "sem_conexao", codigo: codigo ?? null }); }, QUEDA_AVISA_MS);
+}
+
+function voltou() {
+  if (quedaTimer) clearTimeout(quedaTimer);
+  quedaTimer = null;
+}
+
 async function temSessaoSalva() {
   try { await fs.access(path.join(SESSAO_DIR, "creds.json")); return true; } catch { return false; }
 }
@@ -98,14 +111,19 @@ async function conectar() {
         estado = "conectado";
         qr = null;
         tentativas = 0;
+        voltou();
         numero = s.user?.id ? digitos(s.user.id.split(":")[0]!.split("@")[0]!) : null;
         console.log(`[whatsapp] conectado como ${numero ?? "?"}`);
       }
       if (u.connection === "close") {
-        const codigo = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        const erro = u.lastDisconnect?.error as (Error & { output?: { statusCode?: number } }) | undefined;
+        const codigo = erro?.output?.statusCode;
         sock = null;
-        if (codigo === DisconnectReason.loggedOut || codigo === DisconnectReason.badSession) {
-          console.log("[whatsapp] sessão encerrada no celular; apagando sessão salva");
+        // Só o 401 é definitivo. O 500 (badSession) também vem de erro passageiro: reconecta sem apagar nada.
+        if (codigo === DisconnectReason.loggedOut) {
+          console.log(`[whatsapp] sessão encerrada pelo WhatsApp (código ${codigo}: ${erro?.message ?? "?"}); apagando sessão salva`);
+          voltou();
+          void avisarApp("/api/whatsapp/queda", { motivo: "sessao_encerrada", codigo });
           await fs.rm(SESSAO_DIR, { recursive: true, force: true });
           estado = "desconectado";
           qr = null;
@@ -119,10 +137,11 @@ async function conectar() {
           qr = null;
           return;
         }
+        if (estado !== "aguardando_qr") vigiarQueda(codigo);
         estado = "reconectando";
         tentativas += 1;
         const espera = Math.min(60_000, 2_000 * 2 ** Math.min(tentativas, 5));
-        console.log(`[whatsapp] caiu (código ${codigo ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
+        console.log(`[whatsapp] caiu (código ${codigo ?? "?"}: ${erro?.message ?? "?"}); reconectando em ${Math.round(espera / 1000)} s`);
         setTimeout(() => { void conectar(); }, espera);
       }
     });
@@ -138,6 +157,7 @@ async function conectar() {
 
 async function desconectar() {
   const s = sock;
+  voltou();
   sock = null;
   estado = "desconectado";
   qr = null;
