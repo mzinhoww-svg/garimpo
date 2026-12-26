@@ -2,15 +2,17 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { ajustarTrava, ligarTrava } from "@/acoes/travas";
-import { Enviar, Form } from "@/components/cliente";
+import { ajustarAvisos, ajustarTrava, bloquearNumero, liberarNumero, ligarAvisos, ligarTrava } from "@/acoes/travas";
+import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Icone, type NomeIcone } from "@/components/icones";
 import { Interruptor } from "@/components/interruptor";
-import { Cabecalho, Campo } from "@/components/ui";
+import { Cabecalho, Campo, dataHora } from "@/components/ui";
+import { configAvisos } from "@/lib/config";
 import { enviosDeHoje } from "@/lib/conversa";
 import { gastoDeHojeUsd, lerPrecos } from "@/lib/custos";
 import { db } from "@/lib/db";
 import { inicioDoDia } from "@/lib/regras";
+import { numeroLegivel } from "@/lib/telefone";
 import { dentroDoHorario, lerTravas, type IdTrava } from "@/lib/travas";
 
 export const metadata = { title: "Travas" };
@@ -55,13 +57,18 @@ function Fixa({ titulo, texto }: { titulo: string; texto: string }) {
 }
 
 export default async function PaginaTravas() {
-  const [t, hoje, iaHoje, usd, precos] = await Promise.all([
+  const [t, hoje, iaHoje, usd, precos, avisos, ultimoAviso, parados, totalParados] = await Promise.all([
     lerTravas(),
     enviosDeHoje(),
     db.evento.count({ where: { porIa: true, tipo: "MENSAGEM_ENVIADA", criadoEm: { gte: inicioDoDia() } } }),
     gastoDeHojeUsd(),
     lerPrecos(),
+    configAvisos(),
+    db.aviso.findFirst({ orderBy: { criadoEm: "desc" } }),
+    db.pediuParar.findMany({ orderBy: { criadoEm: "desc" }, take: 100 }),
+    db.pediuParar.count(),
   ]);
+  const avisando = avisos.ligado && !!avisos.numero;
   const gastoReais = usd * precos.dolar;
   const ligadas = Object.values(t).filter((x) => x.ligado).length;
   const noHorario = dentroDoHorario(t.horario);
@@ -71,7 +78,7 @@ export default async function PaginaTravas() {
       <Cabecalho
         sobre="Operação"
         titulo="Travas"
-        sub={`Cada trava liga, desliga e se ajusta sozinha. Valem para os agentes pela API e para a IA; você enviando pelo painel só passa pela lista negra e pelo modo teste. ${ligadas} de ${Object.keys(t).length} ligadas.`}
+        sub={`Cada trava liga, desliga e se ajusta sozinha. Valem para os agentes pela API e para a IA; você enviando pelo painel só passa pela lista negra, pelo modo teste e por quem pediu para parar. ${ligadas} de ${Object.keys(t).length} ligadas.`}
       />
 
       <h2 className="mb-3 text-[17px]">Envio</h2>
@@ -149,6 +156,60 @@ export default async function PaginaTravas() {
         </Cartao>
       </div>
 
+      <h2 className="mb-3 text-[17px]">Pessoas</h2>
+      <div className="mb-10 grid gap-4 md:grid-cols-2">
+        <section className="caixa flex flex-col p-5">
+          <header className="flex items-start gap-3">
+            <span className={`icone-chip ${avisando ? "" : "opacity-50"}`}>
+              <Icone nome="conversas" className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[16px]">Avisar no meu WhatsApp</h3>
+              <p className="mt-0.5 text-[13px] leading-snug text-tinta-3">Mensagem na hora quando alguém pede uma pessoa, quer fechar ou a IA não consegue seguir. Sai do número conectado para o seu pessoal.</p>
+            </div>
+            <Interruptor ligado={avisos.ligado} acao={ligarAvisos.bind(null, !avisos.ligado)} rotulo={`${avisos.ligado ? "Desligar" : "Ligar"} avisos no meu WhatsApp`} />
+          </header>
+          <p className={`mt-3 rounded-lg px-3 py-2 text-[13px] ${avisando ? "bg-acao-suave text-tinta-2" : "bg-rebaixo text-tinta-3"}`}>
+            {!avisos.numero ? "Falta o seu número." : !avisos.ligado ? "Desligado." : !ultimoAviso ? "Ligado. Nenhum aviso ainda." : ultimoAviso.status === "FALHOU" ? `O último aviso não saiu: ${ultimoAviso.erro}` : `Último aviso: ${dataHora(ultimoAviso.criadoEm)}.`}
+          </p>
+          <Form acao={ajustarAvisos} className="mt-4 flex flex-col gap-3 border-t border-linha pt-4">
+            <Campo rotulo="Seu WhatsApp pessoal" dica="Com DDD. Use um número diferente do conectado.">
+              <input name="numero" inputMode="tel" className="campo num" defaultValue={avisos.numero ? numeroLegivel(avisos.numero) : ""} />
+            </Campo>
+            <label className="flex items-center gap-2 text-[13px] text-tinta-2">
+              <input type="checkbox" name="testar" value="1" /> Mandar um teste ao salvar
+            </label>
+            <Enviar className="btn btn-linha btn-sm self-start">Salvar</Enviar>
+          </Form>
+        </section>
+
+        <section className="caixa flex flex-col p-5">
+          <h3 className="text-[16px]">Pediram para parar</h3>
+          <p className="mt-0.5 text-[13px] leading-snug text-tinta-3">Nada sai para estes números, nem à mão, mesmo que o negócio seja apagado e cadastrado de novo. {totalParados} {totalParados === 1 ? "número" : "números"}.</p>
+          {parados.length > 0 && (
+            <ul className="mt-3 max-h-72 divide-y divide-linha overflow-y-auto border-y border-linha">
+              {parados.map((p) => (
+                <li key={p.chave} className="flex items-center gap-3 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="num block text-[14px]">{p.chave.includes("@") ? p.chave : numeroLegivel(p.chave)}</span>
+                    <span className="block truncate text-[12px] text-tinta-3">{dataHora(p.criadoEm)}{p.motivo ? ` · ${p.motivo}` : ""}</span>
+                  </span>
+                  <form action={liberarNumero.bind(null, p.chave)}>
+                    <Confirmar className="btn btn-linha btn-sm" texto="Liberar mesmo?">Liberar</Confirmar>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Form acao={bloquearNumero} className="mt-4 flex flex-col gap-3">
+            <Campo rotulo="Incluir um número">
+              <input name="numero" inputMode="tel" className="campo num" placeholder="(65) 99999-0000" />
+            </Campo>
+            <Enviar className="btn btn-linha btn-sm self-start">Incluir</Enviar>
+          </Form>
+        </section>
+      </div>
+
       <h2 className="mb-3 text-[17px]">Dinheiro</h2>
       <div className="escalonado mb-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Cartao
@@ -176,7 +237,7 @@ export default async function PaginaTravas() {
       <h2 className="mb-3 text-[17px]">Sempre ligadas</h2>
       <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         <Fixa titulo="Lista negra" texto="Nenhum texto com termo proibido sai sem você marcar 'enviar mesmo assim'. Edite em Lista negra." />
-        <Fixa titulo="Pediu para parar" texto='Quem diz "não tenho interesse" ou "pare de mandar" tem a conversa parada na hora.' />
+        <Fixa titulo="Pediu para parar" texto='Quem diz "não tenho interesse" ou "pare de mandar" nunca mais recebe mensagem, nem à mão.' />
         <Fixa titulo="Pediu uma pessoa" texto="Quem pede para falar com gente sai da IA e vem para você." />
         <Fixa titulo="Robô de atendimento" texto="Resposta automática (menu, ausência) nunca recebe resposta da IA." />
       </ul>

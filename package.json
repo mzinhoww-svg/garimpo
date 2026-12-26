@@ -17,6 +17,8 @@
     "tudo": "node scripts/tudo.mjs",
     "senha": "node scripts/senha.mjs",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test tests/regras.test.mjs",
+    "test:envio": "node tests/envio.mjs",
     "postinstall": "node scripts/db.mjs --gerar || true"
   },
   "dependencies": {

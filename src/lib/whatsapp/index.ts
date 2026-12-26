@@ -25,18 +25,40 @@ export type ClienteWhatsapp = {
   enviarAudio(destino: string, audio: Buffer, mime: string): Promise<{ id: string; em: Date }>;
 };
 
-export class WhatsappIndisponivel extends Error {}
+export class WhatsappIndisponivel extends Error {
+  /** `naoSaiu`: o pedido nem chegou ao provedor, então nada foi enviado. */
+  constructor(
+    mensagem: string,
+    readonly naoSaiu = false,
+  ) {
+    super(mensagem);
+  }
+}
+
+class ErroProvedor extends Error {
+  constructor(
+    mensagem: string,
+    readonly status: number,
+  ) {
+    super(mensagem);
+  }
+}
+
+/** Há certeza de que a mensagem não saiu? Tempo esgotado e erro 5xx deixam dúvida. */
+export const certezaQueNaoSaiu = (e: unknown) => (e instanceof WhatsappIndisponivel && e.naoSaiu) || (e instanceof ErroProvedor && e.status < 500);
+
+const SEM_CONEXAO = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"];
 
 async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   let r: Response;
   try {
     r = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 20_000), cache: "no-store" });
   } catch (e) {
-    throw new WhatsappIndisponivel(`Sem resposta de ${new URL(url).host}: ${e instanceof Error ? e.message : e}`);
+    throw new WhatsappIndisponivel(`Sem resposta de ${new URL(url).host}: ${e instanceof Error ? e.message : e}`, SEM_CONEXAO.includes((e as { cause?: { code?: string } })?.cause?.code ?? ""));
   }
   const texto = await r.text();
-  if (r.status === 409) throw new WhatsappIndisponivel("WhatsApp desconectado");
-  if (!r.ok) throw new Error(`${new URL(url).host} respondeu ${r.status}: ${texto.slice(0, 240)}`);
+  if (r.status === 409) throw new WhatsappIndisponivel("WhatsApp desconectado", true);
+  if (!r.ok) throw new ErroProvedor(`${new URL(url).host} respondeu ${r.status}: ${texto.slice(0, 240)}`, r.status);
   return (texto ? JSON.parse(texto) : {}) as T;
 }
 

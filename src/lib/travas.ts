@@ -1,6 +1,7 @@
 import "server-only";
 
 import { configConversa, salvarConversa } from "@/lib/config";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { lerAgente, salvarAgente } from "@/lib/ia/config";
 
@@ -44,8 +45,11 @@ const EXTRAS_PADRAO: Extras = {
   teto: { ligado: false, reaisDia: 10 },
 };
 
-async function lerExtras(): Promise<Extras> {
-  const v = (await db.config.findUnique({ where: { chave: "travas" } }))?.valor;
+type Cliente = Prisma.TransactionClient | typeof db;
+
+/** Só os interruptores do envio, lidos também de dentro de uma transação. */
+export async function lerExtras(c: Cliente = db): Promise<Extras> {
+  const v = (await c.config.findUnique({ where: { chave: "travas" } }))?.valor;
   if (!v) return EXTRAS_PADRAO;
   try {
     const x = JSON.parse(v) as Partial<Extras>;

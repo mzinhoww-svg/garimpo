@@ -28,10 +28,35 @@ export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean
   return ms >= 0 && ms < 10_000;
 }
 
-export function pedidoExplicito(corpo: string): "humano" | "parar" | null {
-  const t = normalizar(corpo);
+/** A mensagem inteira é só o pedido ("sair", "stop, por favor"). */
+const SO_PARAR = /^(?:por favor,?\s*)?(?:sair|stop|parar?|parem|cancelar?|cancele|descadastrar?|remover?|remova|unsubscribe|chega|basta|nao quero(?: nao| mais)?)(?:[\s,]+(?:por favor|pf|pfv|obrigad[oa]|obg|ja))*$/;
+
+const PARAR = [
+  /\b(?:nao (?:tenho|temos|ha)(?: \w+)? interesse|sem interesse|nao (?:estou|estamos|to) interessad[oa]s?|nao me interessa)\b/,
+  /\b(?:pare|para|parem|parar|pode parar|chega) (?:ja )?(?:de|com) (?:me |nos )?(?:mandar|enviar|escrever|chamar|ligar|incomodar|perturbar|encher|mensage(?:m|ns)|msgs?|spam|essas?|isso)\b/,
+  /\bnao (?:me |nos )?(?:mande|mandem|envie|enviem|manda|mandar|envia|enviar|chame|chama|escreva|escreve|ligue|liga|procure|procura|perturbe|perturba|incomode|incomoda)\b.{0,25}\b(?:mais|mensage(?:m|ns)|msgs?|nada)\b/,
+  /\bnao (?:quero|queremos|desejo|desejamos|gostaria(?: de)?|autorizo|autorizei|aceito)\b.{0,20}\b(?:receber|mensage(?:m|ns)|msgs?|contato|ser (?:contatad|incomodad|perturbad)[oa]|propaganda|spam)\b/,
+  /\b(?:tir[ae]|tirar|remov[ae]|remover|retir[ae]|retirar|exclui|exclua|excluir|apag(?:a|ue|ar)|delet[ae]|deletar)\b.{0,20}\b(?:meu (?:numero|contato|telefone|cadastro|nome|whats\w*|zap)|(?:me|eu|nos)\b.{0,20}\b(?:lista|cadastro|contatos)|(?:dessa|desta|da|sua) (?:sua )?lista)\b/,
+  /\bme (?:tir[ae]|remov[ae]|retir[ae]|exclu[ai]|descadastr[ae])\b(?!.{0,20}\b(?:duvidas?|fotos?)\b)/,
+  /\b(?:quero|gostaria de|como faco (?:para|pra)) (?:sair (?:da|dessa|desta) lista|me descadastrar)\b/,
+  /\bme (?:deixa|deixe|deixem) em paz\b/,
+  /\bvou (?:te |lhe |voces? )?(?:bloquear|denunciar|processar)\b/,
+  /\b(?:isso e|que) spam\b/,
+];
+
+/** Sinal de que a conversa continua: junto de um pedido de parar, quem decide é uma pessoa. */
+const CONTINUA = /\?|\b(?:mas|porem|so que)\b.{0,60}\b(?:manda|mande|mandar|envia|envie|quero|queria|pode|preciso|gostei|explica|liga|ligue)\b|\b(?:me explica|quanto custa|qual o valor|tenho interesse sim)\b/;
+
+/**
+ * parar: não escrever nunca mais. humano: quer falar com gente.
+ * duvida: talvez seja um pedido de parar; a conversa para e uma pessoa decide.
+ */
+export function pedidoExplicito(corpo: string): "humano" | "parar" | "duvida" | null {
+  const t = normalizar(corpo).replace(/\s+/g, " ").trim();
   if (/\b(quero|preciso|posso|gostaria de)\b.{0,35}\b(falar|conversar)\b.{0,25}\b(humano|pessoa|atendente)\b|\b(atendimento humano|falar com humano)\b/.test(t)) return "humano";
-  if (/\b(nao (tenho|temos) interesse|sem interesse|pare de (me )?(mandar|enviar)|nao (me )?(mande|envie)|remova meu (numero|contato)|nao quero)\b/.test(t)) return "parar";
+  const limpo = t.replace(/[^\p{L}\p{N}\s,]+/gu, " ").replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "");
+  if (SO_PARAR.test(limpo)) return "parar";
+  if (PARAR.some((r) => r.test(t))) return CONTINUA.test(t) ? "duvida" : "parar";
   return null;
 }
 

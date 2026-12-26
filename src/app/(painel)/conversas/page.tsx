@@ -388,7 +388,7 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
                 temIa={!!ia}
                 temVoz={!!voz}
                 sugestao={conversa.previas[0] ? `Ex.: Fiz uma prévia para vocês: ${conversa.previas[0].linkPublico || `${base}/p/${conversa.previas[0].slug}`}` : undefined}
-                bloqueio={envio && !envio.pode && ["conversa_parada", "descartado", "sem_whatsapp", "modo_teste"].includes(envio.motivo ?? "") ? envio.mensagem : null}
+                bloqueio={envio && !envio.pode && ["pediu_parar", "conversa_parada", "descartado", "sem_whatsapp", "modo_teste"].includes(envio.motivo ?? "") ? envio.mensagem : null}
               />
             </>
           ) : avulsa ? (

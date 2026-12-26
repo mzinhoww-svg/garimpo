@@ -29,7 +29,7 @@ export const ROTAS: RotaApi[] = [
   { area: "previas", metodo: "PATCH", caminho: "/api/v1/previas/{id}", faz: "Muda o status da prévia. publicar=true põe (ou atualiza) no Cloudflare Pages e devolve o link de lá; publicar=false tira do ar. DESCARTADA também tira do ar.", corpo: { status: "RASCUNHO|ENVIADA|APROVADA|DESCARTADA", publicar: true } },
   // Conversas
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/situacao", faz: "Daria para enviar agora? Mostra a trava que bloqueia e o estado do WhatsApp.", consulta: { negocioId: "obrigatório" } },
-  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada…).", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
+  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/novas", faz: "Respostas que chegaram desde um momento (para o agente responder). Automáticas vêm marcadas. Áudio vem com midia=\"audio\", transcricao e midiaUrl.", consulta: { desde: "ISO 8601 (padrão: 24 h atrás)", automaticas: "1 para incluir" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/audio", faz: "Envia nota de voz. JSON {negocioId, texto}: a Voz ligada (grátis, ElevenLabs, OpenAI) fala o texto. multipart {negocioId, gravacao}: manda um áudio gravado.", corpo: { negocioId: "…", texto: "Oi, Renata! Fiz uma prévia do site de vocês, posso te mandar?" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/transcrever", faz: "Transcreve de novo um áudio recebido (Conexões → Transcrição).", corpo: { eventoId: "…" } },
@@ -49,6 +49,10 @@ export const ROTAS: RotaApi[] = [
   // Travas
   { area: "travas", metodo: "GET", caminho: "/api/v1/travas", faz: "Todas as travas, cada uma com ligado e os valores dela (pausa, modoTeste, limiteDia, espacamento, horario, iaPorConversa, iaPorDia, iaAtraso, teto)." },
   { area: "travas", metodo: "PUT", caminho: "/api/v1/travas", faz: "Muda uma trava só.", corpo: { id: "horario", ligado: true, inicio: "08:00", fim: "19:00", dias: [1, 2, 3, 4, 5] } },
+  { area: "travas", metodo: "GET", caminho: "/api/v1/bloqueios", faz: "Números que pediram para parar. Nada sai para eles, nem à mão. Só o painel libera." },
+  { area: "travas", metodo: "POST", caminho: "/api/v1/bloqueios", faz: "Inclui um número na lista de quem pediu para parar.", corpo: { numero: "65999990000", motivo: "pediu por telefone" } },
+  { area: "travas", metodo: "GET", caminho: "/api/v1/avisos", faz: "Aviso no WhatsApp pessoal do dono: configuração e os últimos 30 avisos, com o estado de cada um." },
+  { area: "travas", metodo: "PUT", caminho: "/api/v1/avisos", faz: "Liga, desliga ou muda o número dos avisos. testar=true manda uma mensagem de teste.", corpo: { ligado: true, numero: "65999990000", testar: true } },
   // Custos
   { area: "custos", metodo: "GET", caminho: "/api/v1/custos", faz: "Quanto a IA, a transcrição e a voz gastaram: por modelo, função, conversa, agente externo e dia.", consulta: { periodo: "hoje|7d|30d|mes" } },
   { area: "custos", metodo: "POST", caminho: "/api/v1/custos", faz: "O agente externo reporta o que gastou (soma na chave dele).", corpo: { modelo: "claude-sonnet-5-5", tokensEntrada: 12000, tokensSaida: 900, custoUsd: null, negocioId: "opcional", descricao: "respondi 3 leads" } },

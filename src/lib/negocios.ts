@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
+import { importarPedidosAntigos, pediuParar } from "@/lib/bloqueios";
 import { db } from "@/lib/db";
 import { NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { normalizarNumero, variantes } from "@/lib/telefone";
@@ -111,8 +112,11 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
     const existe = await db.negocio.findFirst({ where: { OR: ou }, select: { id: true, nome: true } });
     if (existe) return { negocio: existe, novo: false };
   }
+  await importarPedidosAntigos();
+  const parou = await pediuParar({ whatsapp });
   const n = await db.negocio.create({
     data: {
+      conversaPausada: !!parou,
       nome: dados.nome.trim().slice(0, 200),
       whatsapp,
       telefone: dados.telefone ?? null,
@@ -133,6 +137,7 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
     select: { id: true, nome: true },
   });
   await registrarEvento({ negocioId: n.id, ...autor, tipo: "NEGOCIO_CRIADO", texto: `Entrou na esteira${dados.cidade ? ` (${dados.cidade})` : ""}` });
+  if (parou) await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "NOTA", texto: "Este número já tinha pedido para não receber mensagens. Conversa parada." });
   return { negocio: n, novo: true };
 }
 
