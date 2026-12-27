@@ -73,9 +73,9 @@ export default async function PaginaRegua() {
           <ul className="divide-y divide-linha">
             {revisao.map((i) => (
               <li key={i.negocio.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
-                <Nome i={i} />
+                <div className="flex"><Nome i={i} /></div>
                 <Form acao={aprovar.bind(null, i.negocio.id)}>
-                  <textarea name="texto" rows={3} aria-label={`Mensagem para ${i.negocio.nome}`} className="campo text-[14px]" defaultValue={i.negocio.regua!.texto ?? ""} />
+                  <textarea name="texto" rows={4} aria-label={`Mensagem para ${i.negocio.nome}`} className="campo text-[14px]" defaultValue={i.negocio.regua!.texto ?? ""} />
                   <Enviar className="btn btn-acao btn-sm mt-2">Aprovar</Enviar>
                 </Form>
                 <div className="flex flex-wrap gap-2">
