@@ -12,7 +12,7 @@ import { chaveNumero } from "@/lib/telefone";
 type Cliente = Prisma.TransactionClient | typeof db;
 export type Contato = { whatsapp?: string | null; jid?: string | null };
 
-const NOTA_PARAR = "Pediu para não receber mais mensagens.";
+export const NOTA_PARAR = "Pediu para não receber mais mensagens.";
 export const TEXTO_PARAR = `${NOTA_PARAR} Conversa parada.`;
 
 /** @lid é um código interno do WhatsApp, não um telefone. */

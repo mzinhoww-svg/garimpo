@@ -1,14 +1,16 @@
 import Link from "next/link";
 
-import { ajustar, ajustarPrecos, aprovar, devolver, editarTexto, ligar, pausar, pular } from "@/acoes/regua";
+import { ajustar, ajustarPrecos, aprovar, aprovarNova, devolver, editarTexto, escreverNova, ligar, pausar, pedirNova, pular, recusarNova } from "@/acoes/regua";
 import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Interruptor } from "@/components/interruptor";
 import { Aviso, Cabecalho, Caixa, Campo, dataHora, Vazio } from "@/components/ui";
 import { configConversa, configPrecos, configRegua } from "@/lib/config";
 import { enviosDeHoje } from "@/lib/conversa";
 import { db } from "@/lib/db";
-import { filaDaRegua, paradasDaSemana, textosDaRegua, type ItemRegua } from "@/lib/regua";
+import { mesmoPublico, tendencia, type Placar } from "@/lib/aprendizado-regras";
+import { filaDaRegua, paradasDaSemana, type ItemRegua } from "@/lib/regua";
 import { chaveDe, LACUNAS, SEQUENCIAS, type Sequencia } from "@/lib/regua-regras";
+import { quadroDeTextos, type LugarDeTexto } from "@/lib/regua-textos";
 import { lerExtras } from "@/lib/travas";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
 
@@ -28,9 +30,62 @@ function Nome({ i }: { i: ItemRegua }) {
   );
 }
 
+function Resultados({ p }: { p: Placar }) {
+  if (!p.enviados) return <p className="mt-1.5 text-[13px] text-tinta-3">Ainda não saiu.</p>;
+  const taxa = p.maduros ? `${Math.round((100 * p.respostas) / p.maduros)}% de resposta (${p.respostas} de ${p.maduros} com o prazo de 7 dias encerrado)` : "resultado sai 7 dias depois do envio";
+  const mais = [p.visitas && plural(p.visitas, "viu a prévia", "viram a prévia"), p.vendas && plural(p.vendas, "venda", "vendas"), p.paradas && plural(p.paradas, "pediu para parar", "pediram para parar")].filter(Boolean);
+  return <p className="mt-1.5 text-[13px] text-tinta-2">{plural(p.enviados, "envio", "envios")}: {[taxa, ...mais].join("; ")}.</p>;
+}
+
+/** Uma versão de um passo: no ar, com sugestão da IA esperando o sim, ou vaga. */
+function Lugar({ sequencia, passo, l }: { sequencia: Sequencia; passo: number; l: LugarDeTexto }) {
+  const area = (rotulo: string, texto: string) => (
+    <Campo rotulo={rotulo}>
+      <textarea name="texto" rows={4} maxLength={600} className="campo text-[14px]" defaultValue={texto} />
+    </Campo>
+  );
+  if (l.noAr)
+    return (
+      <Form key={l.noAr.id} acao={editarTexto.bind(null, l.noAr.id)}>
+        {area(`Versão ${l.versao}`, l.noAr.texto)}
+        <Resultados p={l.noAr.placar} />
+        <Enviar className="btn btn-linha btn-sm mt-2">Salvar</Enviar>
+      </Form>
+    );
+  return (
+    <div className="flex flex-col gap-3">
+      {l.saiu && (
+        <Aviso tipo="alerta">
+          A versão {l.versao} saiu do ar em {dataHora(l.saiu.em)}. {l.saiu.motivo} O texto era: “{l.saiu.texto}”
+        </Aviso>
+      )}
+      {l.sugestao ? (
+        <>
+          <Form key={l.sugestao.id} acao={aprovarNova.bind(null, l.sugestao.id)}>
+            {area(`Versão ${l.versao}: sugestão da IA`, l.sugestao.texto)}
+            <p className="mt-1.5 text-[13px] text-tinta-3">Só começa a sair depois do seu sim.</p>
+            <Enviar className="btn btn-acao btn-sm mt-2">Colocar no ar</Enviar>
+          </Form>
+          <form action={recusarNova.bind(null, l.sugestao.id)}><Enviar className="btn btn-linha btn-sm">Recusar</Enviar></form>
+        </>
+      ) : (
+        <>
+          <Form acao={escreverNova.bind(null, sequencia, passo, l.versao)}>
+            {area(`Versão ${l.versao}: texto novo`, "")}
+            <Enviar className="btn btn-linha btn-sm mt-2">Colocar no ar</Enviar>
+          </Form>
+          <Form acao={pedirNova.bind(null, sequencia, passo, l.versao)}>
+            <Enviar className="btn btn-linha btn-sm" pendente="Escrevendo…">Pedir uma sugestão à IA</Enviar>
+          </Form>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default async function PaginaRegua() {
   const agora = new Date();
-  const [c, conversa, extras, hoje, fila, textos, wa, precos] = await Promise.all([configRegua(), configConversa(), lerExtras(), enviosDeHoje(), filaDaRegua(), textosDaRegua(), situacaoWhatsapp(), configPrecos()]);
+  const [c, conversa, extras, hoje, fila, textos, wa, precos] = await Promise.all([configRegua(), configConversa(), lerExtras(), enviosDeHoje(), filaDaRegua(), quadroDeTextos(), situacaoWhatsapp(), configPrecos()]);
   const [semana, saidas] = await Promise.all([paradasDaSemana(c), db.toque.count({ where: { status: { not: "PULADO" } } })]);
 
   const agendadas = fila.flatMap((i) => (i.plano.estado === "AGENDADA" ? [{ ...i, plano: i.plano }] : []));
@@ -41,6 +96,9 @@ export default async function PaginaRegua() {
   const resto = fila.filter((i) => i.plano.estado === "ESPERA" || i.plano.estado === "FIM" || i.plano.estado === "DESCARTAR");
   const seguras = [conversa.pausado && "os robôs estão pausados em Travas", wa.estado !== "conectado" && "o WhatsApp não está conectado", extras.limiteDia && hoje >= conversa.limiteDia && "o limite de hoje acabou"].filter(Boolean);
   const { inicio, fim } = extras.horario;
+  const vagos = textos.filter((t) => t.lugares.some((l) => !l.noAr));
+  const parados = vagos.filter((t) => t.lugares.every((l) => !l.noAr));
+  const nomeDo = (t: (typeof textos)[number]) => `${SEQUENCIAS[t.sequencia].nome}, ${SEQUENCIAS[t.sequencia].passos[t.passo - 1].toLowerCase()}`;
 
   return (
     <>
@@ -62,6 +120,8 @@ export default async function PaginaRegua() {
           {c.parada && <Aviso tipo="erro">Ela se desligou em {dataHora(c.parada.em)}. {c.parada.motivo}</Aviso>}
           {c.ligada && seguras.length > 0 && <Aviso tipo="alerta">Nada sai agora: {seguras.join("; ")}.</Aviso>}
           {saidas < c.revisar && <Aviso>{c.ligada ? "" : "Ao ligar, "}{c.ligada ? "As" : "as"} primeiras {c.revisar} mensagens só saem depois do seu sim. Já saíram {saidas}.</Aviso>}
+          {parados.length > 0 && <Aviso tipo="erro">Sem texto no ar, estes passos esperam: {parados.map(nomeDo).join("; ")}. <a href="#textos" className="underline">Ver os textos</a></Aviso>}
+          {vagos.length > parados.length && <Aviso tipo="alerta">Só uma versão no ar em: {vagos.filter((t) => !parados.includes(t)).map(nomeDo).join("; ")}. <a href="#textos" className="underline">Ver os textos</a></Aviso>}
         </div>
         <p className="mt-4 text-[13px] text-tinta-3">
           Últimos 7 dias: {plural(semana.contatados, "contato", "contatos")}, {plural(semana.pediram, "pedido", "pedidos")} para parar. Passando de 5%, com pelo menos 20 contatos, a régua se desliga e avisa você.
@@ -137,29 +197,30 @@ export default async function PaginaRegua() {
         </details>
       )}
 
-      <h2 className="mb-1 text-[17px]">Textos</h2>
-      <p className="mb-4 max-w-[72ch] text-[14px] text-tinta-3">As versões A e B se revezam. Use as lacunas {LACUNAS.map((l) => `[${l}]`).join(", ")}: elas são preenchidas em cada envio. [preço] só funciona nas ofertas e [data e hora], nas ofertas e no Pix.</p>
+      <h2 id="textos" className="mb-1 scroll-mt-24 text-[17px]">Textos</h2>
+      <p className="mb-2 max-w-[72ch] text-[14px] text-tinta-3">As versões A e B se revezam até cada uma ter 30 envios com o prazo de 7 dias encerrado. Daí em diante, a que recebe mais respostas sai mais, e a outra fica com pelo menos 20%. Uma versão sai do ar quando perde com clareza, a partir de 60 envios, ou quando mais de 5% pedem para parar, a partir de 20. Editar um texto recomeça a contagem dele.</p>
+      <p className="mb-4 max-w-[72ch] text-[14px] text-tinta-3">Use as lacunas {LACUNAS.map((l) => `[${l}]`).join(", ")}: elas são preenchidas em cada envio. [preço] só funciona nas ofertas e [data e hora], nas ofertas e no Pix.</p>
       <div className="mb-8 flex flex-col gap-4">
-        {(Object.keys(SEQUENCIAS) as Sequencia[]).reverse().map((s) => (
-          <details key={s} className="caixa p-5">
-            <summary className="cursor-pointer text-[15px] font-semibold">{SEQUENCIAS[s].nome}</summary>
-            {SEQUENCIAS[s].passos.map((nome, k) => (
-              <div key={nome} className="mt-5">
-                <h3 className="text-[14px]">{nome}, dia {SEQUENCIAS[s].dias[k]}{s === "PIX" && k === 1 ? ", ou 6 horas antes se o Pix vencer antes" : ""}</h3>
-                <div className="mt-2 grid gap-4 md:grid-cols-2">
-                  {textos.filter((t) => t.sequencia === s && t.passo === k + 1).sort((a, b) => a.versao.localeCompare(b.versao)).map((t) => (
-                    <Form key={t.id} acao={editarTexto.bind(null, t.id)}>
-                      <Campo rotulo={`Versão ${t.versao}`}>
-                        <textarea name="texto" rows={4} maxLength={600} className="campo text-[14px]" defaultValue={t.texto} />
-                      </Campo>
-                      <Enviar className="btn btn-linha btn-sm mt-2">Salvar</Enviar>
-                    </Form>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </details>
-        ))}
+        {(Object.keys(SEQUENCIAS) as Sequencia[]).reverse().map((s) => {
+          const passos = textos.filter((t) => t.sequencia === s);
+          return (
+            <details key={s} className="caixa p-5" open={passos.some((t) => vagos.includes(t))}>
+              <summary className="cursor-pointer text-[15px] font-semibold">{SEQUENCIAS[s].nome}</summary>
+              {passos.map((t) => {
+                const [a, b] = t.lugares;
+                return (
+                  <div key={t.passo} className="mt-5">
+                    <h3 className="text-[14px]">{SEQUENCIAS[s].passos[t.passo - 1]}, dia {SEQUENCIAS[s].dias[t.passo - 1]}{s === "PIX" && t.passo === 2 ? ", ou 6 horas antes se o Pix vencer antes" : ""}</h3>
+                    {a.noAr && b.noAr && a.noAr.placar.enviados + b.noAr.placar.enviados > 0 && <p className="mt-1 text-[13px] text-tinta-3">{mesmoPublico(a.noAr.texto, b.noAr.texto) ? tendencia(a.noAr.placar, b.noAr.placar) : "As duas versões vão para públicos diferentes (uma só serve a quem tem prévia nova): elas se revezam, sem comparação."}</p>}
+                    <div className="mt-2 grid gap-4 md:grid-cols-2">
+                      {t.lugares.map((l) => <Lugar key={l.versao} sequencia={s} passo={t.passo} l={l} />)}
+                    </div>
+                  </div>
+                );
+              })}
+            </details>
+          );
+        })}
       </div>
 
       <Caixa titulo="Preços" sub="A IA e a régua só dizem estes valores, um degrau por vez, e cada um uma vez só. O último só sai na conversa, para quem diz que o preço ainda impede." className="mb-6">

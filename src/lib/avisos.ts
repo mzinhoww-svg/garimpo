@@ -12,7 +12,7 @@ import { whatsapp } from "@/lib/whatsapp";
  * Não passa pelas travas de prospecção: é uma mensagem para o próprio dono.
  */
 
-export type CodigoAviso = "passou_para_voce" | "ia_parou" | "ia_desligada" | "aprovar" | "duvida" | "escreveu_de_novo" | "conferir_envio" | "regua_revisao" | "regua_parou" | "pix_caiu" | "pix_venceu" | "aviso_ia" | "quer_fechar" | "copia_falhou" | "teste";
+export type CodigoAviso = "passou_para_voce" | "ia_parou" | "ia_desligada" | "aprovar" | "duvida" | "escreveu_de_novo" | "conferir_envio" | "regua_revisao" | "regua_parou" | "regua_texto" | "pix_caiu" | "pix_venceu" | "aviso_ia" | "quer_fechar" | "copia_falhou" | "teste";
 
 const REPETE_MS = 30 * 60_000;
 const VALIDADE_MS = 6 * 3_600_000;

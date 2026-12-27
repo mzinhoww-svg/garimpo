@@ -12,7 +12,8 @@ import { moverEtapa } from "@/lib/negocios";
 import { diaEHora, reais } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
 import { FUSO, type Horario } from "@/lib/regras";
-import { chaveDe, horaLocal, janelaAberta, LACUNA_DA_HORA, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, problemaDoPasso, RAMOS, ramoDe, SEQUENCIAS, TEXTOS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
+import { chaveDe, horaLocal, janelaAberta, LACUNA_DA_HORA, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
+import { emOrdem, revisarPasso, textosDaRegua, VIU } from "@/lib/regua-textos";
 import { temSiteProprio } from "@/lib/site";
 import { lerExtras, salvarTrava } from "@/lib/travas";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
@@ -45,6 +46,7 @@ const SELECIONA = {
 } satisfies Prisma.NegocioSelect;
 type Linha = Prisma.NegocioGetPayload<{ select: typeof SELECIONA }>;
 
+type Agendada = Extract<Plano, { estado: "AGENDADA" }>;
 export type ItemRegua = { negocio: Linha; plano: Plano };
 
 /** O Pix de que se fala: o que está em aberto ou, se o último venceu, ele. */
@@ -79,8 +81,6 @@ function fatosDe(n: Linha, visitas: Date[], ignorarToque?: string): Fatos {
   };
 }
 
-/** Visita que vale: 10 s ou mais, metade da página ou um clique. Quem está no painel não é rastreado. */
-const VIU: Prisma.EventoPreviaWhereInput = { OR: [{ tipo: "CLIQUE" }, { tipo: "ROLAGEM", valor: { gte: 50 } }, { tipo: "SAIU", valor: { gte: 10 } }] };
 
 async function lerItens(onde: Prisma.NegocioWhereInput, c: Cliente = db, ignorarToque?: string, agora = new Date()): Promise<ItemRegua[]> {
   const { horario } = await lerExtras(c);
@@ -109,39 +109,6 @@ export async function filaDaRegua(): Promise<ItemRegua[]> {
 
 // ------------------------------------------------------------------ textos
 
-/** Os textos em uso, criando os de fábrica na primeira vez. */
-export async function textosDaRegua() {
-  let ativos = await db.mensagemRegua.findMany({ where: { ativa: true } });
-  const faltam = Object.entries(TEXTOS).flatMap(([sequencia, passos]) => passos.flatMap((t, i) => (["A", "B"] as const).map((versao) => ({ sequencia, passo: i + 1, versao, texto: t[versao] })))).filter((t) => !ativos.some((a) => a.sequencia === t.sequencia && a.passo === t.passo && a.versao === t.versao));
-  for (const t of faltam) await db.mensagemRegua.upsert({ where: { sequencia_passo_versao_edicao: { sequencia: t.sequencia, passo: t.passo, versao: t.versao, edicao: 1 } }, update: {}, create: t });
-  if (faltam.length) ativos = await db.mensagemRegua.findMany({ where: { ativa: true } });
-  return ativos;
-}
-
-/** Salva como edição nova. Devolve o que está errado, ou null. */
-export async function salvarTexto(id: string, bruto: string): Promise<string | null> {
-  const texto = bruto.trim();
-  if (!texto) return "O texto não pode ficar vazio.";
-  if (texto.length > 600) return "Texto longo demais: use até 600 letras.";
-  const estranhas = lacunasEstranhas(texto);
-  if (estranhas.length) return `Não conheço [${estranhas.join("], [")}]. Veja as lacunas que existem no alto da lista.`;
-  const lista = await checarTexto(texto);
-  if (!lista.ok) return `Tem termo da lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}.`;
-  const m = await db.mensagemRegua.findUnique({ where: { id } });
-  if (!m) return "Este texto não existe mais.";
-  if (!m.ativa) return "Este texto já foi editado em outra janela. Recarregue a página.";
-  if (m.texto === texto) return null;
-  const problema = problemaDoPasso(m.sequencia, m.passo, texto);
-  if (problema) return problema;
-  await db.$transaction([
-    db.mensagemRegua.update({ where: { id }, data: { ativa: false } }),
-    db.mensagemRegua.create({ data: { sequencia: m.sequencia, passo: m.passo, versao: m.versao, edicao: m.edicao + 1, texto } }),
-    // O que esperava revisão com o texto antigo é escrito de novo.
-    db.regua.updateMany({ where: { mensagemId: id, estado: { in: ["REVISAO", "APROVADA"] } }, data: { estado: "ATIVA", chave: null, texto: null, mensagemId: null } }),
-  ]);
-  return null;
-}
-
 /** Do que se falava, em poucas palavras, para "Sobre …". Sem IA, fica o assunto de sempre. */
 async function ultimoAssunto(n: Linha): Promise<string> {
   const padrao = "o exemplo de página";
@@ -163,13 +130,9 @@ async function ultimoAssunto(n: Linha): Promise<string> {
 
 type Pronto = { texto: string; mensagemId: string; versao: string };
 
-/** Escolhe a versão que saiu menos e preenche. Se faltar algo nela (ex.: sem prévia), tenta a outra. */
+/** Escolhe a versão (a que funciona mais sai mais) e preenche. Se faltar algo nela (ex.: sem prévia), tenta a outra. */
 async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Sequencia; passo: number; degrau?: number }): Promise<Pronto | null> {
-  const opcoes = (await textosDaRegua()).filter((t) => t.sequencia === sequencia && t.passo === passo);
-  const usos = await db.toque.groupBy({ by: ["versao"], where: { sequencia, passo, status: { not: "PULADO" } }, _count: { _all: true } });
-  const quantos = (v: string) => usos.find((u) => u.versao === v)?._count._all ?? 0;
-  const emEmpate = Math.random() < 0.5 ? 1 : -1;
-  opcoes.sort((a, b) => quantos(a.versao) - quantos(b.versao) || emEmpate);
+  const opcoes = await emOrdem(sequencia, passo, ramoDe(n.categoria, n.nome));
   const previa = n.previas[0] ? await linkValido(n.previas[0]) : null;
   const conversou = n.eventos.findLast((e) => e.tipo === "RESPOSTA_RECEBIDA" && !e.automatica)?.criadoEm;
   const pix = sequencia === "PIX" ? cobrancaDe(n) : null;
@@ -235,7 +198,9 @@ export async function aprovarTexto(id: string, chave: string, bruto: string): Pr
   if (degrau !== undefined && preco?.oferta?.degrau !== degrau) return `Este passo é uma oferta: diga o valor, ${reais((await configPrecos()).degraus[degrau].valor)}.`;
   const lista = await checarTexto(texto);
   if (!lista.ok) return `Tem termo da lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}.`;
-  const r = await db.regua.updateMany({ where: { negocioId: id, estado: "REVISAO", chave }, data: { estado: "APROVADA", texto } });
+  // Texto que o dono mudou não é mais a versão: não conta na comparação.
+  const igual = (await db.regua.count({ where: { negocioId: id, chave, texto } })) > 0;
+  const r = await db.regua.updateMany({ where: { negocioId: id, estado: "REVISAO", chave }, data: { estado: "APROVADA", texto, ...(igual ? {} : { mensagemId: null }) } });
   return r.count ? null : "Esta mensagem não espera mais revisão. Recarregue a página.";
 }
 
@@ -293,7 +258,9 @@ export async function andarRegua(): Promise<void> {
 
   const fila = await filaDaRegua();
   for (const { negocio: n, plano } of fila) if (plano.estado === "DESCARTAR") await descartar(n.id);
-  const vencidos = fila.filter((i): i is ItemRegua & { plano: Extract<Plano, { estado: "AGENDADA" }> } => i.plano.estado === "AGENDADA" && i.plano.quando <= agora);
+  // Passo com as duas versões fora do ar: espera um texto novo, sem pausar o negócio nem travar a fila.
+  const noAr = new Set((await textosDaRegua()).map((t) => `${t.sequencia}/${t.passo}`));
+  const vencidos = fila.filter((i): i is ItemRegua & { plano: Agendada } => i.plano.estado === "AGENDADA" && i.plano.quando <= agora && (noAr.has(`${i.plano.sequencia}/${i.plano.passo}`) || i.negocio.regua?.estado === "APROVADA"));
 
   // Texto em revisão que não serve mais (a conversa andou): volta para a fila.
   const vale = new Map(fila.flatMap((i) => (i.plano.estado === "AGENDADA" ? [[i.negocio.id, chaveDe(i.plano)] as const] : [])));
@@ -311,10 +278,15 @@ export async function andarRegua(): Promise<void> {
   if (revisados < c.revisar) {
     // Um texto por volta do relógio: a IA pode levar alguns segundos em cada um.
     const novo = aRevisar > 0 ? vencidos.find((i) => !i.negocio.regua || i.negocio.regua.estado === "ATIVA") : undefined;
-    if (novo) await porEmRevisao(novo.negocio, novo.plano);
+    if (novo) {
+      if (await revisarPasso(novo.plano.sequencia, novo.plano.passo)) return;
+      await porEmRevisao(novo.negocio, novo.plano);
+    }
   }
   const daVez = vencidos.find((i) => i.negocio.regua?.estado === "APROVADA" || (revisados >= c.revisar && (!i.negocio.regua || i.negocio.regua.estado === "ATIVA")));
   if (!daVez || (await situacaoWhatsapp()).estado !== "conectado") return;
+  // Saiu versão do ar: a próxima volta do relógio recomeça com o que ficou.
+  if (await revisarPasso(daVez.plano.sequencia, daVez.plano.passo)) return;
   if (!(await pegarAVez(c))) return;
   await enviarToque(daVez.negocio, daVez.plano, horario);
 }
@@ -345,11 +317,17 @@ async function pegarAVez(c: ConfigRegua): Promise<boolean> {
 }
 
 const FALTA = "Sem texto que sirva: gere a prévia deste negócio ou edite os textos do passo.";
-type Agendada = Extract<Plano, { estado: "AGENDADA" }>;
+
+/** Nenhuma versão serve a este negócio. Se há uma fora do ar, a que vier pode servir: espera em vez de pausar. */
+async function semTexto(n: Linha, p: Agendada) {
+  const noAr = (await textosDaRegua()).filter((t) => t.sequencia === p.sequencia && t.passo === p.passo).length;
+  if (noAr >= 2) return void (await pausarNegocio(n.id, FALTA));
+  await mudarSeNaoPausada(n.id, { estado: "ATIVA", adiadaAte: new Date(Date.now() + 6 * 3_600_000), motivo: "Espera um texto novo neste passo.", ...SEM_TEXTO });
+}
 
 async function porEmRevisao(n: Linha, p: Agendada) {
   const t = await escrever(n, p);
-  if (!t) return void (await pausarNegocio(n.id, FALTA));
+  if (!t) return semTexto(n, p);
   if (!(await mudarSeNaoPausada(n.id, { estado: "REVISAO", motivo: null, chave: chaveDe(p), texto: t.texto, mensagemId: t.mensagemId }))) return;
   const base = ((await configGeral()).appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
   await avisarSistema("regua_revisao", ["*Garimpo: há mensagens da régua para você aprovar*", "Os primeiros envios só saem com o seu sim.", base && `Abrir a régua: ${base}/regua`].filter(Boolean).join("\n\n"), 20 * 3_600_000);
@@ -394,7 +372,7 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
   if (p.sequencia === "PIX" && (await conferirPagamento(p.ciclo))) return;
   const aprovada = n.regua?.estado === "APROVADA" && n.regua.texto ? n.regua : null;
   const t = aprovada ? { texto: aprovada.texto!, mensagemId: aprovada.mensagemId, versao: aprovada.mensagemId ? ((await db.mensagemRegua.findUnique({ where: { id: aprovada.mensagemId }, select: { versao: true } }))?.versao ?? null) : null } : await escrever(n, p);
-  if (!t) return void (await pausarNegocio(n.id, FALTA));
+  if (!t) return semTexto(n, p);
   // A chave única (negócio, sequência, passo, ciclo) é o que impede o mesmo passo de sair duas vezes.
   const toque = await db.toque
     .create({ data: { negocioId: n.id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, mensagemId: t.mensagemId, versao: t.versao, ramo: ramoDe(n.categoria, n.nome), hora: horaLocal(new Date()) } })
