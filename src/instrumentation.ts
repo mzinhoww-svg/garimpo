@@ -2,10 +2,15 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   let rodando = false;
+  let corrigido = false;
   setInterval(async () => {
     if (rodando) return;
     rodando = true;
     try {
+      if (!corrigido) {
+        const { corrigirRobosAntigos } = await import("@/lib/conversa");
+        await corrigirRobosAntigos().then(() => (corrigido = true)).catch((e) => console.error("[conversa] correção:", e instanceof Error ? e.message : e));
+      }
       const { retomarMarcados } = await import("@/lib/ia/agente");
       await retomarMarcados().catch((e) => console.error("[ia] retomada:", e instanceof Error ? e.message : e));
       const { andarCobrancas } = await import("@/lib/cobrancas");

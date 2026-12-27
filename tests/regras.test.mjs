@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar } from "../src/lib/regras.ts";
+import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, robosNaoReconhecidos } from "../src/lib/regras.ts";
 import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
@@ -98,4 +98,14 @@ test("prévia fora do painel: fotos dos modelos com endereço completo", () => {
   const b = "https://painel.exemplo";
   assert.equal(comFotosDoPainel('<img src="/modelos/a/1.webp" srcset="/modelos/a/1p.webp 828w, /modelos/a/1.webp"><i style="background:url(/modelos/a/2.webp)">', b), `<img src="${b}/modelos/a/1.webp" srcset="${b}/modelos/a/1p.webp 828w, ${b}/modelos/a/1.webp"><i style="background:url(${b}/modelos/a/2.webp)">`);
   assert.equal(comFotosDoPainel(`<img src="${b}/modelos/a/1.webp">`, b), `<img src="${b}/modelos/a/1.webp">`, "já completo fica igual");
+});
+
+test("respostas antigas: aviso, repetição e anexo do robô são remarcados; gente, não", () => {
+  const RECESSO = "Olá! O escritório estará em recesso de 17/12/2026 a 11/01/2027. Durante esse período, não entraremos em contato com nossos clientes. Fique atento a golpes. Retornaremos aos atendimentos em 12/01/2027.";
+  const FERIAS = "Olá! A equipe estará em férias coletivas de 19/12 a 10/01, retornando às atividades no dia 11/01. Abraços!";
+  const r = (id, s, texto, x = {}) => ({ id, texto, automatica: false, midia: null, em: new Date(Date.UTC(2026, 11, 26, 18, 0, s)), ...x });
+  assert.deepEqual(robosNaoReconhecidos([r("a", 0, RECESSO)]), ["a"]);
+  assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 1, "[vídeo]", { midia: "video" }), r("c", 900, FERIAS)]), ["b", "c"]);
+  assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 14, "Obrigada pelo contato."), r("c", 15, "Pode enviar por aqui."), r("d", 16, "[imagem]", { midia: "imagem" })]), []);
+  assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 60, "[vídeo]", { midia: "video" }), r("c", 70, RECESSO, { midia: "audio" })]), []);
 });

@@ -10,7 +10,7 @@ import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 import { salvarMidia } from "@/lib/midia";
 import { anotarPrecoSeu, precoDoNegocio, registrarOferta, textoDaOferta, type Origem } from "@/lib/precos";
 import { comPrazo, lerPreco, reais, validadeDe, type LeituraPreco, type SituacaoPreco } from "@/lib/precos-regras";
-import { dentroDoHorario, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica } from "@/lib/regras";
+import { dentroDoHorario, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica, robosNaoReconhecidos } from "@/lib/regras";
 import { soConfirmou } from "@/lib/regua-regras";
 import { temSiteProprio } from "@/lib/site";
 import { mesmoNumero, variantes } from "@/lib/telefone";
@@ -462,6 +462,21 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
     agendarResposta(n.id, evento.id, false, true);
   }
   return "gravada";
+}
+
+/** Uma vez só: remarca as respostas de robô gravadas como de gente antes de serem reconhecidas. */
+export async function corrigirRobosAntigos() {
+  const chave = "robosAntigosCorrigidos";
+  if (await db.config.findUnique({ where: { chave }, select: { chave: true } })) return;
+  const rs = await db.evento.findMany({ where: { tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "asc" }, select: { id: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
+  const porNegocio = new Map<string, typeof rs>();
+  for (const r of rs) porNegocio.set(r.negocioId, [...(porNegocio.get(r.negocioId) ?? []), r]);
+  const ids = [...porNegocio.values()].flatMap((x) => robosNaoReconhecidos(x.map((r) => ({ ...r, em: r.criadoEm }))));
+  await db.$transaction([
+    db.evento.updateMany({ where: { id: { in: ids } }, data: { automatica: true } }),
+    db.config.upsert({ where: { chave }, update: {}, create: { chave, valor: JSON.stringify(ids) } }),
+  ]);
+  if (ids.length) console.log(`[conversa] ${ids.length} respostas de robô antigas remarcadas.`);
 }
 
 // ------------------------------------------------------------------ conversas avulsas

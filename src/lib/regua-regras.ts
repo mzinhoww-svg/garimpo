@@ -35,17 +35,19 @@ const FOLGA_PIX_MS = 12 * 3_600_000;
 
 // ------------------------------------------------------------------ ramos
 
-export type Ramo = "dentista" | "psicologo" | "nutricionista" | "comida" | "outros";
+export type Ramo = "dentista" | "psicologo" | "nutricionista" | "comida" | "advogado" | "outros";
 export const RAMOS: Record<Ramo, { nome: string; destaque: string; de: number; ate: number }> = {
   dentista: { nome: "Dentistas", destaque: "com os tratamentos e botão para agendar pelo WhatsApp", de: 9, ate: 11 },
   psicologo: { nome: "Psicólogos", destaque: "com as formas de atendimento e botão para marcar conversa", de: 11, ate: 14 },
   nutricionista: { nome: "Nutricionistas", destaque: "com os tipos de consulta e botão para agendar", de: 9, ate: 11 },
   comida: { nome: "Hamburguerias e pizzarias", destaque: "com o cardápio e pedido direto no WhatsApp", de: 14, ate: 17 },
+  advogado: { nome: "Advogados", destaque: "com os serviços e botão direto para o WhatsApp", de: 9, ate: 17 },
   outros: { nome: "Outros", destaque: "com os serviços e botão direto para o WhatsApp", de: 9, ate: 17 },
 };
 
 export function ramoDe(categoria: string | null | undefined, nome = ""): Ramo {
   const t = normalizar(`${categoria ?? ""} ${nome}`);
+  if (/advogad|advocacia|juridic/.test(t)) return "advogado";
   if (/dentist|odonto|ortodont/.test(t)) return "dentista";
   if (/psicolog|psicotera|terapeuta/.test(t)) return "psicologo";
   if (/nutri/.test(t)) return "nutricionista";
