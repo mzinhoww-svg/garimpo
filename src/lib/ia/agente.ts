@@ -4,13 +4,17 @@ import { after } from "next/server";
 
 import { avisarDono, type CodigoAviso } from "@/lib/avisos";
 import { bloquearContato, TEXTO_PARAR } from "@/lib/bloqueios";
-import { configGeral } from "@/lib/config";
-import { EnvioBloqueado, enviarMensagem, situacaoEnvio, type Bloqueio } from "@/lib/conversa";
+import { cobrarNegocio } from "@/lib/cobrancas";
+import { ativo, configPrecos } from "@/lib/config";
+import { conferirPreco, EnvioBloqueado, enviarMensagem, situacaoEnvio, type Bloqueio } from "@/lib/conversa";
 import { db } from "@/lib/db";
 import { NOME_ETAPA, type Etapa } from "@/lib/etapas";
 import { chamarIa, ErroIa, iaLigada } from "@/lib/ia/modelo";
 import { checarTexto } from "@/lib/lista-negra";
-import { registrarEvento } from "@/lib/negocios";
+import { moverEtapa, registrarEvento } from "@/lib/negocios";
+import { precoDoNegocio } from "@/lib/precos";
+import { comPrazo, diaEHora, OBJECOES, precoParaIa, reais, validadeDe } from "@/lib/precos-regras";
+import { linkValido } from "@/lib/previas";
 import { diaDeRetomar, FUSO, inicioDoDia, podeContornar } from "@/lib/regras";
 import { vozLigada } from "@/lib/voz";
 import { lerAgente } from "@/lib/ia/config";
@@ -26,14 +30,29 @@ import { lerAgente } from "@/lib/ia/config";
  * tentativas, ou voltar a falar no dia em que ela informa que volta.
  */
 
-type Decisao = { acao: "responder" | "aguardar" | "humano" | "parar" | "retomar"; mensagem?: string; nota?: string; em?: string };
-/** aviso: chegou uma resposta automática. retomada: chegou a hora marcada de voltar a falar. */
+const ACOES = ["responder", "aguardar", "humano", "parar", "retomar", "cobrar", "encerrar"] as const;
+type Decisao = {
+  acao: (typeof ACOES)[number];
+  mensagem?: string;
+  nota?: string;
+  em?: string;
+  /** Objeção que a mensagem responde (chaves de OBJECOES). */
+  objecao?: string;
+  /** Recado para o dono, sem parar a conversa. */
+  aviso?: string;
+  /** Nome da pessoa, se ela disse. */
+  contato?: string;
+  numeroErrado?: boolean;
+};
+/** aviso: chegou uma resposta automática. retomada: chegou a hora marcada de voltar a falar (com robô ou com gente). */
 type Robo = "aviso" | "retomada";
 type Opcoes = { eventoId?: string; veioDeAudio?: boolean; forcarRascunho?: boolean; instrucao?: string; robo?: Robo };
 
 /** Travas que passam com o tempo: a tentativa fica para depois, sem gastar a IA. */
 const PASSAGEIRAS: Bloqueio[] = ["pausado", "fora_do_horario", "limite_diario", "desconectado", "sem_provedor"];
 const ADIAR_MS = 30 * 60_000;
+/** "Agora não", sem dizer quando. */
+const SEM_DATA_DIAS = 59;
 
 const pendentes = new Set<string>();
 const dorme = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -105,6 +124,8 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
   });
   if (!n) return { feito: "ignorado", mensagem: "Negócio não encontrado." };
 
+  // A data foi combinada com uma pessoa, não com o robô do atendimento.
+  const combinada = o.robo === "retomada" && n.eventos.find((e) => e.tipo === "RESPOSTA_RECEBIDA")?.automatica === false;
   if (!o.forcarRascunho) {
     if (n.conversaPausada) return { feito: "ignorado", mensagem: "Conversa parada." };
     if (n.etapa === "DESCARTADO" || n.etapa === "FECHADO") return { feito: "ignorado", mensagem: "Negócio fora da conversa." };
@@ -113,7 +134,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     if (o.eventoId && ultima?.id !== o.eventoId) return { feito: "ignorado", mensagem: "A conversa andou durante a espera." };
     if (o.robo) {
       const falas = n.eventos.filter((e) => e.tipo !== "NOTA").map((e) => ({ nossa: e.tipo === "MENSAGEM_ENVIADA", automatica: e.automatica, porIa: e.porIa, regua: e.agente === "REGUA", texto: e.texto }));
-      if (!podeContornar(falas, o.robo === "retomada")) {
+      if (!combinada && !podeContornar(falas, o.robo === "retomada")) {
         // Com a volta marcada, o robô repetir o aviso é esperado: é só aguardar o dia.
         if (o.robo === "aviso" && n.retomarEm) return { feito: "aguardar", mensagem: "Volta já marcada." };
         return desistirDoRobo(negocioId, n.eventos);
@@ -132,7 +153,11 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     if (tv.iaPorDia.ligado && hojeTotal >= cfg.limiteDia) return nota(negocioId, `IA parou: limite de ${cfg.limiteDia} mensagens por dia.`);
   }
 
-  const sistema = (await montarSistema(cfg.instrucoes)) + (o.robo ? regrasDoRobo(o.robo) : "");
+  const precos = await configPrecos();
+  const cobra = !!(await ativo("checkout"));
+  const preco = precos.ligado ? precoParaIa(precos, await precoDoNegocio(negocioId), cobra) : null;
+  const insistiu = (x: string) => n.eventos.filter((e) => e.objecao === x).length;
+  const sistema = (await montarSistema(cfg.instrucoes, preco)) + (combinada ? DATA_COMBINADA : o.robo ? regrasDoRobo(o.robo) : "");
   const conversa = [...n.eventos].reverse();
   const historico = conversa
     .map((e) => {
@@ -141,7 +166,8 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       return `${quem}${e.automatica ? " (resposta automática)" : ""}: ${txt}`;
     })
     .join("\n");
-  const base = (await configGeral()).appUrl || process.env.APP_URL || "";
+  const previa = n.previas[0] ? await linkValido(n.previas[0]) : null;
+  const jaRespondidas = Object.entries(OBJECOES).filter(([k]) => insistiu(k)).map(([k, v]) => `${v.nome} (${insistiu(k)} de ${v.limite})`);
   const ficha = [
     `Negócio: ${n.nome}`,
     n.categoria && `Categoria: ${n.categoria}`,
@@ -150,8 +176,10 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     n.site ? `Site: ${n.site}` : "Não tem site próprio.",
     n.instagram && `Instagram: ${n.instagram}`,
     `Etapa: ${NOME_ETAPA[n.etapa as Etapa] ?? n.etapa}`,
+    n.contato && `Quem fala: ${n.contato}`,
+    jaRespondidas.length && `Objeções que já respondemos: ${jaRespondidas.join(", ")}`,
     n.observacoes && `Observações: ${n.observacoes}`,
-    n.previas[0] && base && `Prévia pronta: ${base.replace(/\/+$/, "")}/p/${n.previas[0].slug}`,
+    previa && `Prévia pronta: ${previa.link}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -162,6 +190,8 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
   let pedido = `FICHA\n${ficha}\n\nCONVERSA (mais antiga primeiro)\n${historico || "(vazia)"}\n\n${ordem}`;
   let tokens = 0;
   let ultimaFalha = "";
+  let marcou = false;
+  let avisou = false;
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     let r;
     try {
@@ -186,12 +216,17 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: TEXTO_PARAR });
       return { feito: "ignorado", mensagem: TEXTO_PARAR };
     }
-    if (o.robo && d.acao === "humano") return { feito: "aguardar", mensagem: d.nota ?? "O robô avisou que alguém vai atender." };
+    if (o.robo && !combinada && (d.acao === "cobrar" || d.acao === "encerrar")) return { feito: "aguardar", mensagem: "Com robô não se fecha nem se encerra." };
+    if (o.robo && !combinada && d.acao === "humano") return { feito: "aguardar", mensagem: d.nota ?? "O robô avisou que alguém vai atender." };
     if (d.acao === "retomar") {
-      const em = o.robo && d.em ? diaDeRetomar(d.em) : null;
-      if (em) {
+      const comRobo = !!o.robo && !combinada;
+      if (o.forcarRascunho) return d.mensagem?.trim() ? { feito: "rascunho", mensagem: "Sugestão pronta.", texto: d.mensagem.trim() } : { feito: "aguardar", mensagem: "A IA acha melhor voltar a falar em outra data." };
+      // Gente que pediu outra hora sem dizer quando: daqui a dois meses.
+      const em = (d.em ? diaDeRetomar(d.em) : null) ?? (comRobo ? null : diaDeRetomar(new Date(Date.now() + SEM_DATA_DIAS * 86_400_000 - 4 * 3_600_000).toISOString().slice(0, 10)));
+      if (em && !marcou) {
+        marcou = true;
         await db.negocio.update({ where: { id: negocioId }, data: { retomarEm: em } });
-        await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: `Resposta automática. A IA volta a falar em ${em.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` });
+        await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: `${comRobo ? "Resposta automática." : "Data combinada."} A IA volta a falar em ${em.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` });
       }
       if (!d.mensagem?.trim()) return { feito: "aguardar", mensagem: em ? "Volta marcada." : "A IA não achou uma data que sirva." };
     }
@@ -200,23 +235,59 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       await db.negocio.update({ where: { id: negocioId }, data: { conversaPausada: true } });
       return nota(negocioId, `IA passou para você: ${d.nota ?? "melhor uma pessoa responder."} Conversa parada.`, "humano", "passou_para_voce");
     }
+    if (d.contato && !n.contato && /^[\p{L}][\p{L} .'-]{1,39}$/u.test(d.contato.trim())) await db.negocio.update({ where: { id: negocioId }, data: { contato: d.contato.trim() } });
+    if (d.aviso?.trim() && !o.forcarRascunho && !avisou) {
+      avisou = true;
+      await avisarDono(negocioId, "aviso_ia", d.aviso.trim());
+    }
+    if (d.acao === "encerrar" && !d.mensagem?.trim()) return o.forcarRascunho ? { feito: "aguardar", mensagem: "A pessoa não quer. Vale descartar." } : encerrar(negocioId, n, d);
     if (d.acao === "aguardar" || !d.mensagem?.trim()) {
       if (o.forcarRascunho) return { feito: "aguardar", mensagem: d.nota ?? "A IA acha melhor esperar o lead." };
       return { feito: "aguardar", mensagem: d.nota ?? "IA decidiu esperar." };
     }
-    const texto = d.mensagem.trim().slice(0, 1500);
+    let texto = d.mensagem.trim().slice(0, 1500);
     const lista = await checarTexto(texto);
     if (!lista.ok) {
       ultimaFalha = `lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}`;
       pedido += `\n\nSua mensagem usou termos proibidos (${lista.violacoes.map((v) => `"${v.trecho}"${v.substituicao ? ` → use "${v.substituicao}"` : ""}`).join(", ")}). Reescreva sem eles.`;
       continue;
     }
-    if (o.forcarRascunho) return { feito: "rascunho", mensagem: "Sugestão pronta.", texto };
+    // O dono pediu esta mensagem com as palavras dele: o valor é decisão dele.
+    let nova: { valor: number; validaAte: Date | null } | null = null;
+    if (!o.instrucao) {
+      const objecao = d.objecao && Object.hasOwn(OBJECOES, d.objecao) ? OBJECOES[d.objecao] : null;
+      const p = await conferirPreco(negocioId, texto);
+      const problema =
+        p?.erro ??
+        (p?.oferta?.degrau && d.objecao !== "preco" ? 'Só ofereça desconto quando a pessoa disser que o preço é o que impede, com "objecao":"preco".' : null) ??
+        (objecao && !p?.oferta && d.acao === "responder" && insistiu(d.objecao!) >= objecao.limite ? `Você já respondeu ${objecao.limite} vez(es) a "${objecao.nome}". Não insista: combine uma data (acao "retomar") ou encerre com educação (acao "encerrar").` : null);
+      if (problema) {
+        ultimaFalha = problema;
+        pedido += `\n\nSua mensagem não pode sair: ${problema} Escreva outra.`;
+        continue;
+      }
+      if (p?.oferta) nova = { valor: p.oferta.valor, validaAte: validadeDe(p.oferta.horas) };
+      if (o.forcarRascunho && p?.oferta) texto = comPrazo(texto, validadeDe(p.oferta.horas), !!p.oferta.degrau);
+    }
+    if (o.forcarRascunho) return { feito: "rascunho", mensagem: d.acao === "cobrar" ? "A pessoa quer fechar: gere o link em Cobrar, na ficha, e mande junto." : "Sugestão pronta.", texto };
+    if (d.acao === "cobrar") {
+      const c = await cobrarNegocio(negocioId, "IA", nova).catch((e) => {
+        console.error("[ia] cobrança:", e instanceof Error ? e.message : e);
+        return null;
+      });
+      if (!c) {
+        await db.negocio.update({ where: { id: negocioId }, data: { conversaPausada: true } });
+        return nota(negocioId, "Quer fechar, e não consegui criar o link de pagamento. Conversa parada: mande a cobrança você.", "humano", "passou_para_voce");
+      }
+      texto = `${texto.replace(/https?:\/\/\S+/g, "").trim()}\n\n${c.link}\nVale até ${diaEHora(c.expiraEm)}.`;
+      await avisarDono(negocioId, "quer_fechar", `Quer fechar. A IA ${cfg.modo === "rascunho" ? "preparou" : "mandou"} o link de ${reais(c.valor)}.`);
+    }
 
-    const emAudio = (cfg.voz === "sempre" || (cfg.voz === "espelhar" && !!o.veioDeAudio)) && !!(await vozLigada());
+    const emAudio = (cfg.voz === "sempre" || (cfg.voz === "espelhar" && !!o.veioDeAudio)) && d.acao !== "cobrar" && !!(await vozLigada());
     if (cfg.modo === "rascunho") return rascunho(negocioId, texto, tokens, "Modo rascunho: aprove para enviar.");
     try {
-      const env = await enviarMensagem(negocioId, texto, { agente: "IA", agenteNome: `IA · ${r.modelo}` }, { porIa: true, tokens, emAudio });
+      const env = await enviarMensagem(negocioId, texto, { agente: "IA", agenteNome: `IA · ${r.modelo}` }, { porIa: true, tokens, emAudio, objecao: d.objecao && Object.hasOwn(OBJECOES, d.objecao) ? d.objecao : null });
+      if (d.acao === "encerrar") await encerrar(negocioId, n, d);
       return { feito: "enviada", mensagem: "Enviada pela IA.", texto, eventoId: env.eventoId };
     } catch (e) {
       // Pediu para parar enquanto a IA escrevia, ou o envio pode ter saído: nada de rascunho para repetir.
@@ -228,6 +299,18 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
   }
   if (o.forcarRascunho) return { feito: "aguardar", mensagem: `A IA não conseguiu uma resposta boa (${ultimaFalha}).` };
   return nota(negocioId, `IA desistiu depois de 3 tentativas (${ultimaFalha}). Responda você.`);
+}
+
+/** Não quer, ou o número é de outra pessoa: sai da esteira. Se escrever de novo, volta sozinho. */
+async function encerrar(negocioId: string, n: { whatsapp: string | null; whatsappJid: string | null }, d: Decisao): Promise<ResultadoIa> {
+  await db.cobranca.updateMany({ where: { negocioId, status: { in: ["ABERTA", "PENDENTE"] } }, data: { status: "CANCELADA" } });
+  await db.negocio.update({ where: { id: negocioId }, data: { retomarEm: null } });
+  await moverEtapa(negocioId, "DESCARTADO", { agente: "IA", agenteNome: "IA" }, { motivo: d.numeroErrado ? "outro" : "sem_interesse" });
+  if (d.numeroErrado) {
+    await bloquearContato({ whatsapp: n.whatsapp, jid: n.whatsappJid }, "engano", "O número é de outra pessoa.");
+    await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: "O número é de outra pessoa. Não recebe mais mensagens." });
+  }
+  return { feito: "aguardar", mensagem: "Conversa encerrada." };
 }
 
 /** Tenta de novo daqui a pouco. Na retomada a reserva já é essa nova hora; uma data já marcada não muda. */
@@ -245,11 +328,10 @@ async function desistirDoRobo(negocioId: string, eventos: { tipo: string; texto:
 }
 
 function regrasDoRobo(robo: Robo) {
-  const hoje = new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
   return `
 
 AGORA QUEM RESPONDEU FOI UM ATENDIMENTO AUTOMÁTICO, NÃO UMA PESSOA (isto vale acima do resto)
-Hoje é ${hoje}. Seu objetivo é só um: que uma pessoa leia a conversa. Não venda, não mande diagnóstico e não responda ao texto do robô como se fosse gente.
+Hoje é ${hojeEm()}. Seu objetivo é só um: que uma pessoa leia a conversa. Não venda, não mande diagnóstico e não responda ao texto do robô como se fosse gente.
 ${robo === "retomada" ? 'Chegou o dia marcado para voltar a falar. Escreva uma mensagem curta que retome o assunto da nossa primeira mensagem, sem cobrar resposta. Se um menu ainda espera uma opção, responda ao menu.\n' : ""}- Menu com opções: use acao "responder" e mande só o número ou a palavra da opção que leva a uma pessoa ou a outros assuntos. Se nenhuma serve, deixe um recado curto.
 - Ausência ou fora do horário, sem data de volta: deixe um recado curto dizendo o assunto e que aguarda quando a equipe voltar.
 - Recesso ou férias com data: use acao "retomar", com "em" no primeiro dia de atendimento (AAAA-MM-DD). Em "mensagem", deixe um recado curto que diga que você volta a falar nessa data.
@@ -276,14 +358,38 @@ function lerDecisao(t: string): Decisao | null {
   if (!m) return null;
   try {
     const d = JSON.parse(m[0]) as Decisao;
-    if (!["responder", "aguardar", "humano", "parar", "retomar"].includes(d.acao)) return null;
+    if (!ACOES.includes(d.acao)) return null;
     return d;
   } catch {
     return null;
   }
 }
 
-async function montarSistema(instrucoes: string) {
+const hojeEm = () => new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+
+const DATA_COMBINADA = `
+
+CHEGOU O DIA QUE A PESSOA PEDIU PARA VOLTAR A FALAR (isto vale acima do resto)
+A última mensagem é antiga e não espera resposta agora: retome você. Escreva uma mensagem curta que lembre o que ficou combinado e faça uma pergunta fácil de responder. Não cobre, não ofereça desconto e não se apresente de novo. Use acao "responder".`;
+
+/** Objeções comuns: uma resposta curta para cada, uma pergunta no fim. */
+const COMO_CONTORNAR = `QUANDO A PESSOA RESISTE
+Responda em até 2 frases, com uma pergunta no fim, e marque "objecao" com a palavra entre parênteses. Os exemplos são o caminho, não o texto pronto.
+- Achou caro (preco): "Entendo. É o valor em si ou o momento que está apertado?" Se for o valor, siga o bloco PREÇO. Se for o momento (momento), combine uma data.
+- "Vou pensar" (pensar): "Claro. Ficou algum ponto em aberto, ou é só questão de tempo?" Se for tempo, proponha um dia para voltar.
+- Precisa ver com sócio ou família (socio): ofereça um resumo curto para encaminhar e volte em 3 dias (acao "retomar").
+- Já tem site (ja_tem_site): "Legal. Posso te mostrar o exemplo só para você comparar?"
+- Só usa Instagram (instagram): "Ele continua sendo a vitrine. A página serve para quem busca no Google e quer agendar ou pedir direto."
+- Já tem quem faça (ja_tem_quem): "Que bom. Está atendendo bem ou ficou algo parado?"
+- Desconfiou, perguntou quem é ou se é golpe (golpe): diga quem somos e o que fazemos, mostre a prévia se houver, ofereça uma ligação e preencha "aviso".
+- Perguntou como conseguimos o número: "Pelo cadastro público de vocês no Google. Se preferir, não escrevo mais."
+- Perguntou se é robô ou IA: "Sou o assistente virtual que ajuda no atendimento. Se preferir, chamo uma pessoa." Nunca diga que é uma pessoa.
+- Agora não, ou pediu para falar outro dia: acao "retomar", com "em" no dia combinado e uma mensagem curta confirmando. Se não disse quando, pergunte uma vez; se continuar sem data, use "retomar" sem "em".
+- Não quer: agradeça em uma frase, sem insistir, com acao "encerrar". Se ela só se despediu depois de recusar, use "encerrar" sem mensagem.
+- Número errado: peça desculpa uma vez, com acao "encerrar" e "numeroErrado": true.
+Nunca responda à mesma objeção mais vezes do que o limite que aparece na ficha.`;
+
+async function montarSistema(instrucoes: string, preco: string | null) {
   const { configOferta } = await import("@/lib/config");
   const { ofertaParaIa } = await import("@/lib/oferta");
   const oferta = ofertaParaIa(await configOferta());
@@ -297,8 +403,8 @@ async function montarSistema(instrucoes: string) {
   // para cada resposta custar centavos, não reais.
   const porSkill = Math.max(1200, Math.floor(18_000 / Math.max(1, skills.length)));
   const manual = skills.map((s) => `### ${s.nome}\n${s.conteudo.replace(/^---[\s\S]*?---\s*/, "").slice(0, porSkill)}`).join("\n\n").slice(0, 18_000);
-  return `Você é quem conversa no WhatsApp em nome do dono deste sistema de prospecção. Você escreve como uma pessoa brasileira escreve no WhatsApp: curto, direto, simpático, sem cara de robô, sem emoji em excesso, sem markdown, sem travessão.
-
+  return `Você é quem conversa no WhatsApp em nome do dono deste sistema de prospecção. Você escreve como uma pessoa brasileira escreve no WhatsApp: curto, direto, simpático, sem cara de robô, sem emoji em excesso, sem markdown, sem travessão. Hoje é ${hojeEm()}.
+${preco ? `\nPREÇO (vem do sistema e vale acima das instruções do dono e do manual)\n${preco}\n` : ""}
 O QUE O DONO VENDE / COMO QUER QUE VOCÊ AJA
 ${oferta}
 ${instrucoes || "(o dono não escreveu instruções; seja breve e leve a conversa para uma ligação ou para mostrar a prévia)"}
@@ -306,12 +412,14 @@ ${instrucoes || "(o dono não escreveu instruções; seja breve e leve a convers
 REGRAS DE ESCRITA (obrigatórias)
 ${regras.join("\n") || "- Mensagens de no máximo 3 linhas."}
 - Nunca use: ${proibidos.join(", ") || "(nada cadastrado)"}.
-- Nunca invente preço, prazo ou promessa que não esteja nas instruções.
+- Nunca invente preço, prazo ou promessa que não esteja aqui.
 - Se o lead mandou áudio, você recebe a transcrição: responda ao que ele disse, sem comentar que era áudio.
+
+${COMO_CONTORNAR}
 
 QUANDO NÃO RESPONDER
 - Pediu, com qualquer palavra, para não receber mais mensagens ou para sair da lista: acao "parar". Se só recusou a oferta com educação, não é "parar".
-- Pediu para falar com uma pessoa, ficou bravo, fez pergunta que você não sabe responder com segurança, ou quer fechar/pagar: acao "humano".
+- Pediu para falar com uma pessoa, ficou bravo ou fez pergunta que você não sabe responder com segurança: acao "humano".${preco ? "" : ' Quer fechar ou pagar: acao "humano".'}
 - A última mensagem não pede resposta (ex.: "ok", "👍" depois de você já ter combinado algo): acao "aguardar".
 
 MANUAL DO DONO (skills)
@@ -321,5 +429,9 @@ FORMATO DA RESPOSTA: só um JSON, nada antes ou depois:
 {"acao":"responder","mensagem":"texto que vai no WhatsApp"}
 {"acao":"aguardar","nota":"por que esperar"}
 {"acao":"humano","nota":"o que o dono precisa saber"}
-{"acao":"parar"}`;
+{"acao":"parar"}
+{"acao":"retomar","em":"AAAA-MM-DD","mensagem":"confirma o dia"}
+{"acao":"cobrar","mensagem":"texto curto antes do link"}
+{"acao":"encerrar","mensagem":"despedida curta"}
+Campos opcionais em qualquer uma: "objecao" (a palavra da lista), "contato" (o nome da pessoa, se ela disse) e "aviso" (recado para o dono, sem parar a conversa).`;
 }

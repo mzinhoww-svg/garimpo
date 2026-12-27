@@ -1,5 +1,6 @@
 import "server-only";
 import { OFERTA_PADRAO, type Oferta } from "@/lib/oferta";
+import { PRECOS_PADRAO, type ConfigPrecos } from "@/lib/precos-regras";
 
 import { cifrar, decifrar } from "@/lib/cripto";
 import { GRUPOS, provedor, type GrupoId } from "@/lib/catalogo";
@@ -208,6 +209,10 @@ export async function salvarRegua(c: Partial<ConfigRegua>, tx?: Prisma.Transacti
     await salvarRegua(c, t);
   });
 }
+
+/** Preço cheio e os degraus de desconto (página Régua). */
+export const configPrecos = (c: Cliente = db) => lerJson<ConfigPrecos>("precos", PRECOS_PADRAO, c);
+export const salvarPrecos = async (c: Partial<ConfigPrecos>) => gravar("precos", JSON.stringify({ ...(await configPrecos()), ...c }));
 
 /** Aviso no WhatsApp pessoal do dono quando alguém precisa dele. */
 export type ConfigAvisos = { ligado: boolean; numero: string };

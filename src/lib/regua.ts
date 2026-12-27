@@ -2,15 +2,17 @@ import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
 import { avisarDono, avisarSistema } from "@/lib/avisos";
-import { configConversa, configGeral, configRegua, salvarConversa, salvarRegua, trancarEnvio, type ConfigRegua } from "@/lib/config";
-import { EnvioBloqueado, enviarMensagem, enviosDeHoje, type Bloqueio } from "@/lib/conversa";
+import { conferirPagamento } from "@/lib/checkout";
+import { configConversa, configGeral, configPrecos, configRegua, salvarConversa, salvarRegua, trancarEnvio, type ConfigRegua } from "@/lib/config";
+import { conferirPreco, EnvioBloqueado, enviarMensagem, enviosDeHoje, type Bloqueio } from "@/lib/conversa";
 import { db } from "@/lib/db";
 import { chamarIa, iaLigada } from "@/lib/ia/modelo";
 import { checarTexto } from "@/lib/lista-negra";
 import { moverEtapa } from "@/lib/negocios";
+import { diaEHora, reais } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
 import { FUSO, type Horario } from "@/lib/regras";
-import { chaveDe, horaLocal, janelaAberta, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, TEXTOS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
+import { chaveDe, horaLocal, janelaAberta, LACUNA_DA_HORA, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, problemaDoPasso, RAMOS, ramoDe, SEQUENCIAS, TEXTOS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
 import { temSiteProprio } from "@/lib/site";
 import { lerExtras, salvarTrava } from "@/lib/travas";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
@@ -37,11 +39,19 @@ const SELECIONA = {
   regua: true,
   toques: { select: { id: true, sequencia: true, passo: true, ciclo: true, criadoEm: true } },
   eventos: { where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "asc" as const }, select: { tipo: true, texto: true, automatica: true, porIa: true, agente: true, criadoEm: true } },
-  previas: { where: { status: { not: "DESCARTADA" } }, orderBy: { criadoEm: "desc" as const }, select: { id: true, slug: true, expiraEm: true } },
+  previas: { where: { status: { not: "DESCARTADA" } }, orderBy: { criadoEm: "desc" as const }, select: { id: true, slug: true, expiraEm: true, criadoEm: true } },
+  ofertas: { select: { degrau: true, valor: true, validaAte: true, criadoEm: true } },
+  cobrancas: { orderBy: { criadoEm: "desc" as const }, take: 5, select: { id: true, status: true, provedor: true, criadoEm: true, expiraEm: true, naoCaiuEm: true } },
 } satisfies Prisma.NegocioSelect;
 type Linha = Prisma.NegocioGetPayload<{ select: typeof SELECIONA }>;
 
 export type ItemRegua = { negocio: Linha; plano: Plano };
+
+/** O Pix de que se fala: o que está em aberto ou, se o último venceu, ele. */
+function cobrancaDe(n: Linha): Fatos["cobranca"] {
+  const c = n.cobrancas.find((x) => x.status === "ABERTA" || x.status === "PENDENTE") ?? (n.cobrancas[0]?.status === "EXPIRADA" ? n.cobrancas[0] : null);
+  return c && { id: c.id, criadaEm: c.criadoEm, expiraEm: c.expiraEm, naoCaiuEm: c.naoCaiuEm, confirmar: c.provedor === "pix_manual" };
+}
 
 function fatosDe(n: Linha, visitas: Date[], ignorarToque?: string): Fatos {
   return {
@@ -64,6 +74,8 @@ function fatosDe(n: Linha, visitas: Date[], ignorarToque?: string): Fatos {
     motivoPausa: n.regua?.motivo,
     devolvidaEm: n.regua?.devolvidaEm ?? null,
     adiadaAte: n.regua?.adiadaAte,
+    ofertas: n.ofertas.map((o) => ({ degrau: o.degrau, valor: o.valor, validaAte: o.validaAte, em: o.criadoEm })),
+    cobranca: cobrancaDe(n),
   };
 }
 
@@ -119,6 +131,8 @@ export async function salvarTexto(id: string, bruto: string): Promise<string | n
   if (!m) return "Este texto não existe mais.";
   if (!m.ativa) return "Este texto já foi editado em outra janela. Recarregue a página.";
   if (m.texto === texto) return null;
+  const problema = problemaDoPasso(m.sequencia, m.passo, texto);
+  if (problema) return problema;
   await db.$transaction([
     db.mensagemRegua.update({ where: { id }, data: { ativa: false } }),
     db.mensagemRegua.create({ data: { sequencia: m.sequencia, passo: m.passo, versao: m.versao, edicao: m.edicao + 1, texto } }),
@@ -150,13 +164,16 @@ async function ultimoAssunto(n: Linha): Promise<string> {
 type Pronto = { texto: string; mensagemId: string; versao: string };
 
 /** Escolhe a versão que saiu menos e preenche. Se faltar algo nela (ex.: sem prévia), tenta a outra. */
-async function escrever(n: Linha, sequencia: Sequencia, passo: number): Promise<Pronto | null> {
+async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Sequencia; passo: number; degrau?: number }): Promise<Pronto | null> {
   const opcoes = (await textosDaRegua()).filter((t) => t.sequencia === sequencia && t.passo === passo);
   const usos = await db.toque.groupBy({ by: ["versao"], where: { sequencia, passo, status: { not: "PULADO" } }, _count: { _all: true } });
   const quantos = (v: string) => usos.find((u) => u.versao === v)?._count._all ?? 0;
   const emEmpate = Math.random() < 0.5 ? 1 : -1;
   opcoes.sort((a, b) => quantos(a.versao) - quantos(b.versao) || emEmpate);
   const previa = n.previas[0] ? await linkValido(n.previas[0]) : null;
+  const conversou = n.eventos.findLast((e) => e.tipo === "RESPOSTA_RECEBIDA" && !e.automatica)?.criadoEm;
+  const pix = sequencia === "PIX" ? cobrancaDe(n) : null;
+  const preco = degrau === undefined ? null : reais((await configPrecos()).degraus[degrau].valor);
   for (const m of opcoes) {
     // Sem prévia, um texto que fala do exemplo prometeria o que não existe.
     if (!previa && /\bexemplo\b/i.test(m.texto)) continue;
@@ -166,8 +183,13 @@ async function escrever(n: Linha, sequencia: Sequencia, passo: number): Promise<
       link: previa?.link,
       validade: previa?.ate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: FUSO }),
       "último assunto": m.texto.includes("[último assunto]") ? await ultimoAssunto(n) : null,
+      // "Atualizei o exemplo" só é verdade se há uma prévia mais nova que a conversa.
+      "link atualizado": previa && conversou && n.previas[0].criadoEm > conversou ? previa.link : null,
+      "preço": preco,
+      "data e hora": pix && diaEHora(pix.expiraEm),
     };
-    const texto = preencherTexto(m.texto, valores);
+    // O prazo da oferta começa a contar no envio: enviarMensagem preenche.
+    const texto = preencherTexto(m.texto, valores, degrau !== undefined);
     // Vale também para o assunto preenchido.
     if (texto && (previa || !/\bexemplo\b/i.test(texto))) return { texto, mensagemId: m.id, versao: m.versao };
   }
@@ -205,7 +227,12 @@ export async function pularPasso(id: string): Promise<boolean> {
 export async function aprovarTexto(id: string, chave: string, bruto: string): Promise<string | null> {
   const texto = bruto.trim();
   if (!texto || texto.length > 1000) return "Escreva um texto de até 1.000 letras.";
-  if (/\[[^\]]*\]/.test(texto)) return "Ainda há uma lacuna entre colchetes no texto.";
+  const [sequencia, passo] = [chave.split("/")[0], Number(chave.split("/")[1])];
+  const degrau = sequencia === "PROPOSTA" && (passo === 2 || passo === 3) ? passo - 1 : undefined;
+  if (/\[[^\]]*\]/.test(degrau === undefined ? texto : texto.replaceAll(LACUNA_DA_HORA, ""))) return "Ainda há uma lacuna entre colchetes no texto.";
+  const preco = await conferirPreco(id, texto, degrau);
+  if (preco?.erro) return preco.erro;
+  if (degrau !== undefined && preco?.oferta?.degrau !== degrau) return `Este passo é uma oferta: diga o valor, ${reais((await configPrecos()).degraus[degrau].valor)}.`;
   const lista = await checarTexto(texto);
   if (!lista.ok) return `Tem termo da lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}.`;
   const r = await db.regua.updateMany({ where: { negocioId: id, estado: "REVISAO", chave }, data: { estado: "APROVADA", texto } });
@@ -321,7 +348,7 @@ const FALTA = "Sem texto que sirva: gere a prévia deste negócio ou edite os te
 type Agendada = Extract<Plano, { estado: "AGENDADA" }>;
 
 async function porEmRevisao(n: Linha, p: Agendada) {
-  const t = await escrever(n, p.sequencia, p.passo);
+  const t = await escrever(n, p);
   if (!t) return void (await pausarNegocio(n.id, FALTA));
   if (!(await mudarSeNaoPausada(n.id, { estado: "REVISAO", motivo: null, chave: chaveDe(p), texto: t.texto, mensagemId: t.mensagemId }))) return;
   const base = ((await configGeral()).appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
@@ -363,8 +390,10 @@ async function conferirInterrompidos() {
 const DE_TODOS: Bloqueio[] = ["pausado", "fora_do_horario", "limite_diario", "desconectado", "sem_provedor"];
 
 async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
+  // Pagou agora há pouco pelo provedor: não se cobra quem já pagou.
+  if (p.sequencia === "PIX" && (await conferirPagamento(p.ciclo))) return;
   const aprovada = n.regua?.estado === "APROVADA" && n.regua.texto ? n.regua : null;
-  const t = aprovada ? { texto: aprovada.texto!, mensagemId: aprovada.mensagemId, versao: aprovada.mensagemId ? ((await db.mensagemRegua.findUnique({ where: { id: aprovada.mensagemId }, select: { versao: true } }))?.versao ?? null) : null } : await escrever(n, p.sequencia, p.passo);
+  const t = aprovada ? { texto: aprovada.texto!, mensagemId: aprovada.mensagemId, versao: aprovada.mensagemId ? ((await db.mensagemRegua.findUnique({ where: { id: aprovada.mensagemId }, select: { versao: true } }))?.versao ?? null) : null } : await escrever(n, p);
   if (!t) return void (await pausarNegocio(n.id, FALTA));
   // A chave única (negócio, sequência, passo, ciclo) é o que impede o mesmo passo de sair duas vezes.
   const toque = await db.toque
@@ -379,6 +408,7 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
   try {
     ({ eventoId } = await enviarMensagem(n.id, t.texto, AUTOR, {
       retomada: true,
+      degrau: p.degrau,
       conferir: async (tx) => {
         if (!(await configRegua(tx)).ligada) return "A régua foi desligada.";
         const [agora] = await lerItens({ id: n.id }, tx, toque.id);
@@ -396,9 +426,9 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
     await db.toque.delete({ where: { id: toque.id } });
     if (motivo && DE_TODOS.includes(motivo)) return;
     if (motivo === "conversa_andou") return void (await db.regua.updateMany({ where: { negocioId: n.id, chave }, data: { estado: "ATIVA", ...SEM_TEXTO } }));
-    if (motivo === "lista_negra" || motivo === "sem_whatsapp" || motivo === "pediu_parar") {
+    if (motivo === "lista_negra" || motivo === "preco" || motivo === "sem_whatsapp" || motivo === "pediu_parar") {
       await pausarNegocio(n.id, (e as Error).message);
-      if (motivo === "lista_negra") await avisarDono(n.id, "regua_revisao", `A régua não enviou: ${(e as Error).message}`);
+      if (motivo === "lista_negra" || motivo === "preco") await avisarDono(n.id, "regua_revisao", `A régua não enviou: ${(e as Error).message}`);
       return;
     }
     return void (await mudar(n.id, { adiadaAte: new Date(Date.now() + 3_600_000), motivo: `Tenta de novo em 1 hora: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` }));

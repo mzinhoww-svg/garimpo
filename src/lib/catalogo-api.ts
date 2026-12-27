@@ -29,7 +29,7 @@ export const ROTAS: RotaApi[] = [
   { area: "previas", metodo: "PATCH", caminho: "/api/v1/previas/{id}", faz: "Muda o status da prévia. publicar=true põe (ou atualiza) no Cloudflare Pages e devolve o link de lá; publicar=false tira do ar. DESCARTADA também tira do ar.", corpo: { status: "RASCUNHO|ENVIADA|APROVADA|DESCARTADA", publicar: true } },
   // Conversas
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/situacao", faz: "Daria para enviar agora? Mostra a trava que bloqueia e o estado do WhatsApp.", consulta: { negocioId: "obrigatório" } },
-  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, tem_site, limite_novos, fora_do_horario, consulta_falhou, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
+  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, preco, tem_site, limite_novos, fora_do_horario, consulta_falhou, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/novas", faz: "Respostas que chegaram desde um momento (para o agente responder). Automáticas vêm marcadas. Áudio vem com midia=\"audio\", transcricao e midiaUrl.", consulta: { desde: "ISO 8601 (padrão: 24 h atrás)", automaticas: "1 para incluir" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/audio", faz: "Envia nota de voz. JSON {negocioId, texto}: a Voz ligada (grátis, ElevenLabs, OpenAI) fala o texto. multipart {negocioId, gravacao}: manda um áudio gravado.", corpo: { negocioId: "…", texto: "Oi, Renata! Fiz uma prévia do site de vocês, posso te mandar?" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/transcrever", faz: "Transcreve de novo um áudio recebido (Conexões → Transcrição).", corpo: { eventoId: "…" } },
@@ -76,8 +76,8 @@ export const ROTAS: RotaApi[] = [
   { area: "skills", metodo: "DELETE", caminho: "/api/v1/skills/{slug}", faz: "Apaga a skill." },
   { area: "skills", metodo: "POST", caminho: "/api/v1/skills/importar", faz: "Importa todas as skills de um repositório do GitHub.", corpo: { repo: "https://github.com/dono/repo", token: "opcional, só para privado" } },
   // Cobranças
-  { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas", faz: "Lista cobranças.", consulta: { status: "ABERTA|PENDENTE|PAGA|CANCELADA", negocioId: "opcional" } },
-  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de pagamento no checkout ligado. valor em centavos.", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
+  { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas", faz: "Lista cobranças.", consulta: { status: "ABERTA|PENDENTE|PAGA|CANCELADA|EXPIRADA", negocioId: "opcional" } },
+  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de pagamento no checkout ligado. valor em centavos. Com negocioId, só o valor em vigor do negócio (campo preco em GET /negocios/{id}).", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
   { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas/{id}", faz: "Uma cobrança (pergunta ao provedor se já foi paga)." },
   { area: "cobrancas", metodo: "PATCH", caminho: "/api/v1/cobrancas/{id}", faz: "Marca como paga (Pix direto) ou cancela.", corpo: { status: "PAGA|CANCELADA" } },
   // Conexões e sistema
@@ -102,7 +102,7 @@ export const AREAS: Record<string, string> = {
   cobrancas: "Links de pagamento no checkout ligado.",
   ia: "A IA interna que responde as conversas (rascunho ou automático) e a voz.",
   conexoes: "Chaves de checkout, WhatsApp, Rastro, e-mail, IA, transcrição e voz.",
-  regua: "Retomadas automáticas: quem não respondeu, viu a prévia ou sumiu.",
+  regua: "Retomadas automáticas: quem não respondeu, viu a prévia, sumiu, recebeu o preço ou está com Pix em aberto.",
   travas: "Cada trava liga e desliga sozinha: pausa, modo teste, limites, horário, IA e teto de gasto.",
   custos: "Gasto com IA, transcrição e voz, e o que os agentes externos reportam.",
   sistema: "Ajustes gerais e senha.",

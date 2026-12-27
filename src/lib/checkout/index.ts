@@ -24,6 +24,8 @@ export type NovaCobranca = {
   nomeCliente?: string | null;
   negocioId?: string | null;
   validadeDias?: number;
+  /** Vencimento exato; sem ele, vale validadeDias. */
+  expiraEm?: Date;
   agenteNome?: string | null;
 };
 
@@ -204,7 +206,7 @@ export async function criarCobranca(c: NovaCobranca, req?: Request) {
       provedor: a.id,
       negocioId: c.negocioId ?? null,
       agenteNome: c.agenteNome ?? null,
-      expiraEm: new Date(Date.now() + (c.validadeDias ?? 7) * 86_400_000),
+      expiraEm: c.expiraEm ?? new Date(Date.now() + (c.validadeDias ?? 7) * 86_400_000),
       ...criado,
     },
   });

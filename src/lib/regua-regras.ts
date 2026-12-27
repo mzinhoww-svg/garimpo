@@ -3,15 +3,19 @@
  * próxima mensagem, quando ela sai e por que não sai. Não lê banco nem envia nada.
  * A agenda é sempre recalculada da conversa: nada fica para trás quando a pessoa responde.
  */
+import type { OfertaFeita } from "./precos-regras.ts";
 import { dentroDoHorario, feriadoNacional, FUSO, type Horario, inicioDoDia, normalizar } from "./regras.ts";
 
-export type Sequencia = "SEM_RESPOSTA" | "VIU_PREVIA" | "SUMIU";
+export type Sequencia = "SEM_RESPOSTA" | "VIU_PREVIA" | "SUMIU" | "PROPOSTA" | "PIX" | "RECONQUISTA";
 
 /** Dias (de calendário) depois do começo da sequência; a ordem é a prioridade na fila. */
 export const SEQUENCIAS: Record<Sequencia, { nome: string; dias: number[]; passos: string[]; prioridade: number }> = {
-  SUMIU: { nome: "Conversou e sumiu", dias: [2, 5, 12], passos: ["Última dúvida", "Exemplo", "Encerramento"], prioridade: 0 },
-  VIU_PREVIA: { nome: "Viu a prévia", dias: [1, 5, 10], passos: ["Pergunta", "Ajuste", "Encerramento"], prioridade: 1 },
-  SEM_RESPOSTA: { nome: "Sem resposta", dias: [3, 8], passos: ["Ideia nova", "Encerramento"], prioridade: 2 },
+  PIX: { nome: "Pix em aberto", dias: [1, 3], passos: ["Ajuda", "Vencimento"], prioridade: 0 },
+  PROPOSTA: { nome: "Recebeu o preço", dias: [1, 3, 7, 14], passos: ["Dúvidas", "Primeira oferta", "Segunda oferta", "Encerramento"], prioridade: 1 },
+  SUMIU: { nome: "Conversou e sumiu", dias: [2, 5, 12], passos: ["Última dúvida", "Exemplo", "Encerramento"], prioridade: 2 },
+  VIU_PREVIA: { nome: "Viu a prévia", dias: [1, 5, 10], passos: ["Pergunta", "Ajuste", "Encerramento"], prioridade: 3 },
+  SEM_RESPOSTA: { nome: "Sem resposta", dias: [3, 8], passos: ["Ideia nova", "Encerramento"], prioridade: 4 },
+  RECONQUISTA: { nome: "Reconquista", dias: [60], passos: ["Uma última conversa"], prioridade: 5 },
 };
 export const ehSequencia = (v: unknown): v is Sequencia => typeof v === "string" && Object.hasOwn(SEQUENCIAS, v);
 
@@ -23,6 +27,11 @@ const ATRASO_MS = 3 * 86_400_000;
 const PARADA_MS = 7 * 86_400_000;
 /** Sem resposta depois do encerramento. */
 const DESCARTE_DIAS = 7;
+/** A reconquista não é urgente: aceita um atraso maior antes de precisar do dono. */
+const PARADA_RECONQUISTA_MS = 30 * 86_400_000;
+/** O lembrete do Pix sai este tempo antes do vencimento quando ele vence antes do dia 3. */
+const ANTES_DO_VENCIMENTO_MS = 6 * 3_600_000;
+const FOLGA_PIX_MS = 12 * 3_600_000;
 
 // ------------------------------------------------------------------ ramos
 
@@ -87,10 +96,14 @@ export type Fatos = {
   motivoPausa?: string | null;
   devolvidaEm: Date | null;
   adiadaAte?: Date | null;
+  /** Preços já ditos a este negócio. */
+  ofertas: OfertaFeita[];
+  /** A última cobrança, se está em aberto ou venceu. confirmar: só o dono sabe se o Pix caiu. */
+  cobranca: { id: string; criadaEm: Date; expiraEm: Date; confirmar: boolean; naoCaiuEm: Date | null } | null;
 };
 
 export type Plano =
-  | { estado: "AGENDADA"; sequencia: Sequencia; passo: number; ciclo: string; quando: Date; motivo: string }
+  | { estado: "AGENDADA"; sequencia: Sequencia; passo: number; ciclo: string; quando: Date; motivo: string; /** Desconto que este passo oferece. */ degrau?: number }
   /** VOCE: está com o dono. ESPERA: volta sozinha. FIM: terminou. DESCARTAR: acabou sem resposta. FORA: a régua não cuida. */
   | { estado: "VOCE" | "ESPERA" | "FIM" | "DESCARTAR" | "FORA" | "PAUSADA"; motivo: string };
 
@@ -103,6 +116,22 @@ export function soConfirmou(texto: string): boolean {
 }
 
 export const chaveDe = (p: { sequencia: string; passo: number; ciclo: string }) => `${p.sequencia}/${p.passo}/${p.ciclo}`;
+
+type Agendar = (sequencia: Sequencia, passo: number, ciclo: string, quando: Date, degrau?: number) => Plano;
+
+/** Pix em aberto: ajuda e lembrete do vencimento. Só com um "Não caiu" do dono depois da última mensagem. */
+function planejarPix(c: NonNullable<Fatos["cobranca"]>, f: Fatos, nossa: Date, h: Horario, agora: Date, agendar: Agendar): Plano {
+  if (c.expiraEm <= agora) return { estado: "VOCE", motivo: "O Pix venceu sem pagamento. Decida se renova, oferece outra coisa ou devolve para a régua." };
+  const feitos = f.toques.filter((t) => t.sequencia === "PIX" && t.ciclo === c.id);
+  const lembrete = new Date(Math.max(Math.min(vaga(c.criadaEm, 3, f.ramo, h, f.id).getTime(), c.expiraEm.getTime() - ANTES_DO_VENCIMENTO_MS), nossa.getTime() + FOLGA_PIX_MS));
+  const ajuda = new Date(Math.max(vaga(c.criadaEm, 1, f.ramo, h, f.id).getTime(), nossa.getTime() + FOLGA_PIX_MS));
+  const passo = feitos.some((t) => t.passo === 2) ? 3 : feitos.length || agora >= lembrete || ajuda >= lembrete ? 2 : 1;
+  const quando = passo === 1 ? ajuda : lembrete;
+  if (passo === 3 || quando >= c.expiraEm) return { estado: "ESPERA", motivo: "Aguardando o pagamento até o vencimento." };
+  const desde = Math.max(c.criadaEm.getTime(), ...feitos.map((t) => t.em.getTime()));
+  if (c.confirmar && !(c.naoCaiuEm && c.naoCaiuEm.getTime() > desde)) return { estado: "ESPERA", motivo: "Falta você dizer, em Cobranças, se o Pix caiu." };
+  return agendar("PIX", passo, c.id, quando);
+}
 
 export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   if (f.etapa !== "CONTATADO" && f.etapa !== "RESPONDEU") return { estado: "FORA", motivo: "Fora das etapas da régua." };
@@ -123,13 +152,36 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   const confirmou = !!gente && gente.em > nossa.em && soConfirmou(gente.texto);
   if (gente && gente.em > nossa.em && !confirmou) return { estado: "VOCE", motivo: "A pessoa escreveu por último: falta a nossa resposta." };
 
+  const agendar: Agendar = (sequencia, passo, ciclo, quando, degrau) => ({
+    estado: "AGENDADA", sequencia, passo, ciclo, degrau,
+    quando: f.adiadaAte && f.adiadaAte > quando ? f.adiadaAte : quando,
+    motivo: `${SEQUENCIAS[sequencia].nome}: ${SEQUENCIAS[sequencia].passos[passo - 1].toLowerCase()}`,
+  });
+  // Devolver depois do vencimento é seguir sem aquele Pix.
+  if (f.cobranca && !(f.cobranca.expiraEm <= agora && f.devolvidaEm && f.devolvidaEm > f.cobranca.expiraEm)) return planejarPix(f.cobranca, f, nossa.em, h, agora, agendar);
+
   // Um "ok" não abre ciclo: senão cada "ok" recomeçaria a sequência.
   const assunto = f.falas.findLast((x) => !x.nossa && !x.automatica && !soConfirmou(x.texto));
   const ciclo = assunto ? assunto.em.toISOString() : gente ? "ok" : "0";
-  const encerrou = f.toques.filter((t) => t.passo === SEQUENCIAS[t.sequencia as Sequencia]?.dias.length && depois(t.em)).sort((a, b) => b.em.getTime() - a.em.getTime())[0];
-  if (encerrou && gente && gente.em > encerrou.em && !(assunto && assunto.em > encerrou.em)) return { estado: "FIM", motivo: "Só confirmou a despedida." };
+  const encerrou = f.toques.filter((t) => t.sequencia !== "PIX" && t.passo === SEQUENCIAS[t.sequencia as Sequencia]?.dias.length && depois(t.em)).sort((a, b) => b.em.getTime() - a.em.getTime())[0];
+
+  // Conversou de verdade e acabou: uma última tentativa, 60 dias depois, uma vez só.
+  const reconquista = f.toques.filter((t) => t.sequencia === "RECONQUISTA").sort((a, b) => b.em.getTime() - a.em.getTime())[0];
+  const acabou = (motivo: string): Plano => {
+    if (!assunto) return { estado: "FIM", motivo };
+    if (reconquista) {
+      if (assunto.em > reconquista.em || !depois(reconquista.em) || (gente && gente.em > reconquista.em)) return { estado: "FIM", motivo: "A reconquista já foi feita." };
+      return reconquista.em.getTime() + DESCARTE_DIAS * 86_400_000 <= agora.getTime() ? { estado: "DESCARTAR", motivo: "Não respondeu à reconquista." } : { estado: "FIM", motivo: "Reconquista enviada. Aguardando resposta até o descarte." };
+    }
+    const ultima = Math.max(nossa.em.getTime(), gente!.em.getTime(), f.devolvidaEm?.getTime() ?? 0);
+    const quando = vaga(new Date(ultima), SEQUENCIAS.RECONQUISTA.dias[0], f.ramo, h, f.id);
+    if (agora.getTime() - quando.getTime() > PARADA_RECONQUISTA_MS) return { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
+    return agendar("RECONQUISTA", 1, "0", quando);
+  };
+  if (encerrou && gente && gente.em > encerrou.em && !(assunto && assunto.em > encerrou.em)) return acabou("Só confirmou a despedida.");
+  if (reconquista && assunto && assunto.em < reconquista.em) return acabou("Reconquista enviada.");
   const visita = f.visitas.filter((v) => v > primeira.em).sort((a, b) => a.getTime() - b.getTime())[0];
-  const sequencia: Sequencia = gente ? "SUMIU" : visita ? "VIU_PREVIA" : "SEM_RESPOSTA";
+  const sequencia: Sequencia = gente ? (f.ofertas.length ? "PROPOSTA" : "SUMIU") : visita ? "VIU_PREVIA" : "SEM_RESPOSTA";
   const base = confirmou ? gente.em : sequencia === "VIU_PREVIA" ? visita : foraDaRegua.em;
   if (sequencia === "SEM_RESPOSTA" && f.temSite) return { estado: "FIM", motivo: "O negócio já tem site próprio." };
 
@@ -141,29 +193,49 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   // Já recebeu uma retomada antes de abrir a prévia: um passo a menos, para não passar de três mensagens sem resposta.
   if (sequencia === "VIU_PREVIA" && passo === 2 && f.toques.some((t) => t.sequencia === "SEM_RESPOSTA")) passo = 3;
   if (passo > dias.length) {
-    if (sequencia !== "SEM_RESPOSTA") return { estado: "FIM", motivo: "Sequência completa, sem resposta." };
+    if (sequencia !== "SEM_RESPOSTA") return acabou("Sequência completa, sem resposta.");
     if (!encerrou) return { estado: "FIM", motivo: "Sequência completa. Devolvida por você: não é descartada sozinha." };
     const fim = Math.max(...feitos.map((t) => t.em.getTime())) + DESCARTE_DIAS * 86_400_000;
     return fim <= agora.getTime() ? { estado: "DESCARTAR", motivo: "Não respondeu a nenhuma mensagem." } : { estado: "FIM", motivo: "Sequência completa. Aguardando resposta até o descarte." };
   }
   // Pelos dias da sequência e nunca colado na nossa última mensagem.
-  const minimos = [vaga(nossa.em, FOLGA_DIAS, f.ramo, h, f.id), ...[f.devolvidaEm, f.retomarEm].flatMap((x) => (x ? [vaga(x, 1, f.ramo, h, f.id)] : []))];
+  const minimos = [vaga(nossa.em, sequencia === "PROPOSTA" && passo === 1 ? 1 : FOLGA_DIAS, f.ramo, h, f.id), ...[f.devolvidaEm, f.retomarEm].flatMap((x) => (x ? [vaga(x, 1, f.ramo, h, f.id)] : []))];
   const quandoSai = (p: number) => new Date(Math.max(vaga(base, dias[p - 1], f.ramo, h, f.id).getTime(), ...minimos.map((m) => m.getTime())));
-  while (passo < dias.length && agora.getTime() - quandoSai(passo).getTime() > ATRASO_MS) passo++;
   let quando = quandoSai(passo);
+  const ultima = f.ofertas.reduce<OfertaFeita | null>((a, o) => (!a || o.degrau > a.degrau ? o : a), null);
+  /** O desconto do passo só sai se for o próximo da escada e a oferta anterior já venceu. */
+  const vez = (p: number) => {
+    if (sequencia !== "PROPOSTA" || (p !== 2 && p !== 3)) return true;
+    return ultima?.degrau === p - 2 && (p === 2 || !!ultima.validaAte);
+  };
+  // Oferta atrasada não é pulada: senão a escada perderia um degrau.
+  while (passo < dias.length && (!vez(passo) || (agora.getTime() - quando.getTime() > ATRASO_MS && !(sequencia === "PROPOSTA" && passo > 1)))) quando = quandoSai(++passo);
+  if (sequencia === "PROPOSTA" && passo === 3 && ultima!.validaAte! > quando) quando = vaga(ultima!.validaAte!, 1, f.ramo, h, f.id);
+  if (sequencia === "PROPOSTA" && passo === 4 && ultima?.validaAte && ultima.validaAte > quando) quando = vaga(ultima.validaAte, 1, f.ramo, h, f.id);
   // Conversa antiga (de antes de ligar a régua, por exemplo) não recebe uma despedida do nada.
-  if (agora.getTime() - quando.getTime() > PARADA_MS) return { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
-  if (f.adiadaAte && f.adiadaAte > quando) quando = f.adiadaAte;
-  return { estado: "AGENDADA", sequencia, passo, ciclo, quando, motivo: `${SEQUENCIAS[sequencia].nome}: ${SEQUENCIAS[sequencia].passos[passo - 1].toLowerCase()}` };
+  if (agora.getTime() - quando.getTime() > PARADA_MS) return assunto ? acabou("") : { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
+  return agendar(sequencia, passo, ciclo, quando, sequencia === "PROPOSTA" && (passo === 2 || passo === 3) ? passo - 1 : undefined);
 }
 
 // ------------------------------------------------------------------ textos
 
-export const LACUNAS = ["negócio", "destaque do ramo", "link", "validade", "último assunto"] as const;
+export const LACUNAS = ["negócio", "destaque do ramo", "link", "validade", "último assunto", "preço", "data e hora", "link atualizado"] as const;
 export type Lacunas = Partial<Record<(typeof LACUNAS)[number], string | null>>;
+
+/** Só se sabe na hora do envio: fica por preencher enquanto o texto espera a sua aprovação. */
+export const LACUNA_DA_HORA = "[data e hora]";
 
 /** Lacunas do texto que não existem ("[nome]"). */
 export const lacunasEstranhas = (texto: string) => [...texto.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]).filter((l) => !(LACUNAS as readonly string[]).includes(l));
+
+/** Lacunas que só fazem sentido em alguns passos: preço nas ofertas, prazo nas ofertas e no Pix. Devolve o problema, ou null. */
+export function problemaDoPasso(sequencia: string, passo: number, texto: string): string | null {
+  const oferta = sequencia === "PROPOSTA" && (passo === 2 || passo === 3);
+  if (oferta && !texto.includes("[preço]")) return "Este passo é uma oferta: use [preço] onde entra o valor.";
+  if (!oferta && texto.includes("[preço]")) return "[preço] só funciona nos passos de oferta.";
+  if (!oferta && sequencia !== "PIX" && texto.includes(LACUNA_DA_HORA)) return "[data e hora] só funciona nas ofertas e no Pix.";
+  return null;
+}
 
 /** "da Clínica", "do Studio" ou, sem pista no nome, "de João Silva". */
 function artigo(nome: string): "a" | "o" | "" {
@@ -174,11 +246,12 @@ function artigo(nome: string): "a" | "o" | "" {
 }
 
 /** Preenche o texto; null se faltar algum valor (a mensagem nunca sai com buraco). */
-export function preencherTexto(texto: string, valores: Lacunas): string | null {
+export function preencherTexto(texto: string, valores: Lacunas, guardarHora = false): string | null {
   let falta = false;
   const g = artigo(valores["negócio"] ?? "");
   const comArtigo = texto.replace(/\b(da|a) (?=\[negócio\])/g, (_, p: string) => (p === "da" ? `d${g || "e"} ` : g && `${g} `));
   const t = comArtigo.replace(/\[([^\]]*)\]/g, (_, l: string) => {
+    if (guardarHora && `[${l}]` === LACUNA_DA_HORA) return LACUNA_DA_HORA;
     const v = valores[l as keyof Lacunas]?.trim();
     if (!v) falta = true;
     return v ?? "";
@@ -187,6 +260,19 @@ export function preencherTexto(texto: string, valores: Lacunas): string | null {
 }
 
 export const TEXTOS: Record<Sequencia, { A: string; B: string }[]> = {
+  PIX: [
+    { A: "Conseguiu abrir o Pix ou prefere que eu mande o código de novo?", B: "Ficou alguma dúvida antes de começarmos?" },
+    { A: "O Pix da [negócio] vale até [data e hora]. Quer que eu mantenha ou prefere deixar para depois?", B: "Seu Pix vence em [data e hora]. Posso ajudar com alguma coisa?" },
+  ],
+  PROPOSTA: [
+    { A: "Ficou alguma dúvida sobre o que está incluído?", B: "Da proposta, o que pesa mais para vocês: prazo, valor ou o que vai na página?" },
+    { A: "Consigo fazer por [preço] no Pix à vista até [data e hora]. Assim fica melhor?", B: "Se fechar até [data e hora], o site da [negócio] sai por [preço] no Pix. Quer seguir?" },
+    { A: "Para começar ainda nesta semana, faço por [preço] no Pix até [data e hora]. Topa?", B: "Consigo chegar a [preço] à vista até [data e hora], com a mesma entrega. Fechamos?" },
+    { A: "Vou encerrar a proposta da [negócio] por aqui. Se voltar a fazer sentido, é só me chamar.", B: "Esse projeto ficou para outro momento? Se sim, eu arquivo e não te incomodo mais." },
+  ],
+  RECONQUISTA: [
+    { A: "Oi! Faz um tempo que falamos sobre a página da [negócio]. Atualizei o exemplo: [link atualizado]. Ainda faz sentido?", B: "Oi! Vocês chegaram a resolver a página da [negócio] ou isso ainda está na lista?" },
+  ],
   SEM_RESPOSTA: [
     { A: "Oi! Deixei pronto um exemplo de página da [negócio], [destaque do ramo]. Posso mandar o link?", B: "Oi! Este é o exemplo de página que montei para a [negócio]: [link]. Ficou com a cara de vocês?" },
     { A: "Vou encerrar por aqui para não encher seu WhatsApp. Se quiser ver o exemplo da [negócio] depois, é só me chamar.", B: "Posso arquivar o exemplo da [negócio] ou você ainda quer dar uma olhada?" },

@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import type { Resultado } from "@/components/cliente";
 import { confirmarPagamento, criarCobranca } from "@/lib/checkout";
+import { naoCaiu } from "@/lib/cobrancas";
+import { desfazerOferta } from "@/lib/precos";
 import { salvarConversa } from "@/lib/config";
 import { EnvioBloqueado, enviarMensagem } from "@/lib/conversa";
 import { db } from "@/lib/db";
@@ -497,6 +499,18 @@ export async function marcarPaga(id: string) {
   await exigirUsuario();
   await confirmarPagamento(id, "manual");
   revalidatePath("/cobrancas");
+}
+
+export async function pixNaoCaiu(id: string) {
+  await exigirUsuario();
+  await naoCaiu(id);
+  revalidatePath("/cobrancas");
+}
+
+export async function desfazerPreco(negocioId: string) {
+  await exigirUsuario();
+  await desfazerOferta(negocioId);
+  revalidatePath(`/negocios/${negocioId}`);
 }
 
 export async function cancelarCobranca(id: string) {

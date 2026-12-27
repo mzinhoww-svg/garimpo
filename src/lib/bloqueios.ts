@@ -28,7 +28,7 @@ export async function pediuParar(contato: Contato, c: Cliente = db) {
   return ks.length ? c.pediuParar.findFirst({ where: { chave: { in: ks } } }) : null;
 }
 
-export async function bloquearContato(contato: Contato, origem: "conversa" | "ia" | "api" | "painel", motivo: string | null, c: Cliente = db) {
+export async function bloquearContato(contato: Contato, origem: "conversa" | "ia" | "api" | "painel" | "engano", motivo: string | null, c: Cliente = db) {
   const todas = chaves(contato);
   // Com telefone conhecido, guarda só ele: liberar no painel é apagar uma linha.
   const telefones = todas.filter((k) => !k.includes("@"));

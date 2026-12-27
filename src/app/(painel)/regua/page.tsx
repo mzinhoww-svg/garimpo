@@ -1,10 +1,10 @@
 import Link from "next/link";
 
-import { ajustar, aprovar, devolver, editarTexto, ligar, pausar, pular } from "@/acoes/regua";
+import { ajustar, ajustarPrecos, aprovar, devolver, editarTexto, ligar, pausar, pular } from "@/acoes/regua";
 import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Interruptor } from "@/components/interruptor";
 import { Aviso, Cabecalho, Caixa, Campo, dataHora, Vazio } from "@/components/ui";
-import { configConversa, configRegua } from "@/lib/config";
+import { configConversa, configPrecos, configRegua } from "@/lib/config";
 import { enviosDeHoje } from "@/lib/conversa";
 import { db } from "@/lib/db";
 import { filaDaRegua, paradasDaSemana, textosDaRegua, type ItemRegua } from "@/lib/regua";
@@ -30,7 +30,7 @@ function Nome({ i }: { i: ItemRegua }) {
 
 export default async function PaginaRegua() {
   const agora = new Date();
-  const [c, conversa, extras, hoje, fila, textos, wa] = await Promise.all([configRegua(), configConversa(), lerExtras(), enviosDeHoje(), filaDaRegua(), textosDaRegua(), situacaoWhatsapp()]);
+  const [c, conversa, extras, hoje, fila, textos, wa, precos] = await Promise.all([configRegua(), configConversa(), lerExtras(), enviosDeHoje(), filaDaRegua(), textosDaRegua(), situacaoWhatsapp(), configPrecos()]);
   const [semana, saidas] = await Promise.all([paradasDaSemana(c), db.toque.count({ where: { status: { not: "PULADO" } } })]);
 
   const agendadas = fila.flatMap((i) => (i.plano.estado === "AGENDADA" ? [{ ...i, plano: i.plano }] : []));
@@ -44,7 +44,7 @@ export default async function PaginaRegua() {
 
   return (
     <>
-      <Cabecalho titulo="Régua" sub="Retoma sozinha quem não respondeu, viu a prévia ou sumiu no meio da conversa. Para na hora quando a pessoa responde." />
+      <Cabecalho titulo="Régua" sub="Retoma sozinha quem não respondeu, viu a prévia, sumiu, recebeu o preço ou está com um Pix em aberto. Para na hora quando a pessoa responde." />
 
       <section className="caixa mb-6 p-5">
         <div className="flex items-start gap-4">
@@ -138,14 +138,14 @@ export default async function PaginaRegua() {
       )}
 
       <h2 className="mb-1 text-[17px]">Textos</h2>
-      <p className="mb-4 max-w-[72ch] text-[14px] text-tinta-3">As versões A e B se revezam. Use as lacunas {LACUNAS.map((l) => `[${l}]`).join(", ")}: elas são preenchidas em cada envio.</p>
+      <p className="mb-4 max-w-[72ch] text-[14px] text-tinta-3">As versões A e B se revezam. Use as lacunas {LACUNAS.map((l) => `[${l}]`).join(", ")}: elas são preenchidas em cada envio. [preço] só funciona nas ofertas e [data e hora], nas ofertas e no Pix.</p>
       <div className="mb-8 flex flex-col gap-4">
         {(Object.keys(SEQUENCIAS) as Sequencia[]).reverse().map((s) => (
           <details key={s} className="caixa p-5">
             <summary className="cursor-pointer text-[15px] font-semibold">{SEQUENCIAS[s].nome}</summary>
             {SEQUENCIAS[s].passos.map((nome, k) => (
               <div key={nome} className="mt-5">
-                <h3 className="text-[14px]">{nome}, dia {SEQUENCIAS[s].dias[k]}</h3>
+                <h3 className="text-[14px]">{nome}, dia {SEQUENCIAS[s].dias[k]}{s === "PIX" && k === 1 ? ", ou 6 horas antes se o Pix vencer antes" : ""}</h3>
                 <div className="mt-2 grid gap-4 md:grid-cols-2">
                   {textos.filter((t) => t.sequencia === s && t.passo === k + 1).sort((a, b) => a.versao.localeCompare(b.versao)).map((t) => (
                     <Form key={t.id} acao={editarTexto.bind(null, t.id)}>
@@ -161,6 +161,25 @@ export default async function PaginaRegua() {
           </details>
         ))}
       </div>
+
+      <Caixa titulo="Preços" sub="A IA e a régua só dizem estes valores, um degrau por vez, e cada um uma vez só. O último só sai na conversa, para quem diz que o preço ainda impede." className="mb-6">
+        <Form acao={ajustarPrecos} className="flex flex-col gap-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {precos.degraus.map((d, i) => (
+              <div key={i} className="flex flex-col gap-3">
+                <Campo rotulo={i ? `Desconto ${i} (R$)` : "Preço cheio (R$)"}><input name={`valor${i}`} type="number" min={1} defaultValue={Math.round(d.valor / 100)} className="campo num" /></Campo>
+                {i ? (
+                  <Campo rotulo="Vale por (horas)"><input name={`horas${i}`} type="number" min={1} max={720} defaultValue={d.horas ?? 48} className="campo num" /></Campo>
+                ) : (
+                  <Campo rotulo="Entrega em até (dias)"><input name="prazoDias" type="number" min={1} max={90} defaultValue={precos.prazoDias} className="campo num" /></Campo>
+                )}
+              </div>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" name="ligado" defaultChecked={precos.ligado} className="accent-[var(--acao)]" /> Conferir os preços antes de cada envio automático</label>
+          <Enviar className="btn btn-linha btn-sm self-start">Salvar</Enviar>
+        </Form>
+      </Caixa>
 
       <Caixa titulo="Ajustes" sub={`O limite por dia fica em Travas. Ao ligar, ele começa em ${c.ritmo[0]}, passa a ${c.ritmo[1]} na segunda semana e a ${c.ritmo[2]} na terceira.`}>
         <Form acao={ajustar} className="flex flex-col gap-4">

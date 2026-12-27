@@ -10,10 +10,10 @@ const d = (s) => new Date(`${s}:00-04:00`);
 const dia = (x) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Cuiaba" }).format(x);
 const nossa = (em, quem = "AGENTE") => ({ em: d(em), nossa: true, automatica: false, quem, texto: "oi" });
 const dela = (em, texto = "quanto custa?", automatica = false) => ({ em: d(em), nossa: false, automatica, quem: "LEAD", texto });
-const f = (x = {}) => ({ id: "n1", etapa: "CONTATADO", ramo: "outros", conversaParada: false, retomarEm: null, temSite: false, falas: [nossa("2027-01-04T10:00")], visitas: [], toques: [], pausada: false, devolvidaEm: null, ...x });
+const f = (x = {}) => ({ id: "n1", etapa: "CONTATADO", ramo: "outros", conversaParada: false, retomarEm: null, temSite: false, falas: [nossa("2027-01-04T10:00")], visitas: [], toques: [], pausada: false, devolvidaEm: null, ofertas: [], cobranca: null, ...x });
 const toque = (sequencia, passo, em, ciclo = "0") => ({ sequencia, passo, ciclo, em: d(em) });
 const plano = (x, agora = "2027-01-04T12:00") => planejar(f(x), H, d(agora));
-const resumo = (p) => (p.estado === "AGENDADA" ? `${p.sequencia} ${p.passo} ${dia(p.quando)}` : p.estado);
+const resumo = (p) => (p.estado === "AGENDADA" ? `${p.sequencia} ${p.passo} ${dia(p.quando)}${p.degrau ? ` d${p.degrau}` : ""}` : p.estado);
 
 test("horário: 8h59, 18h01, sábado e feriado ficam para depois", () => {
   for (const [s, abre] of [["2027-01-04T08:59", false], ["2027-01-04T09:00", true], ["2027-01-04T17:59", true], ["2027-01-04T18:00", false], ["2027-01-04T18:01", false], ["2027-01-09T10:00", false], ["2027-01-01T10:00", false]]) assert.equal(dentroDoHorario(H, d(s)), abre, s);
@@ -27,6 +27,11 @@ test("vaga: cai em dia útil, na faixa do ramo", () => {
     for (const id of ["a", "b", "xyz", "clx123"]) { const v = vaga(d("2027-01-06T23:30"), 3, ramo, H, id); assert.equal(dia(v), "2027-01-11"); assert.ok(horaLocal(v) >= de && horaLocal(v) < ate); }
 });
 
+const C1 = d("2027-01-04T11:00").toISOString();
+const CONVERSA = [nossa("2027-01-04T10:00"), dela("2027-01-04T11:00"), nossa("2027-01-04T11:05", "IA")];
+const oferta = (degrau, em, ate) => ({ degrau, valor: [120000, 100000, 80000, 60000][degrau], em: d(em), validaAte: ate ? d(ate) : null });
+const preco = (degraus, toques = [], mais = []) => ({ etapa: "RESPONDEU", falas: [...CONVERSA, ...mais], toques, ofertas: degraus.map((g) => oferta(g, "2027-01-04T11:05", g ? "2027-01-09T12:00" : null)) });
+const pix = (x) => ({ ...preco([0]), cobranca: { id: "c1", criadaEm: d("2027-01-04T11:05"), expiraEm: d("2027-01-09T11:00"), confirmar: true, naoCaiuEm: null, ...x } });
 const casos = [
   ["nunca respondeu: dia 3", {}, "SEM_RESPOSTA 1 2027-01-07"],
   ["depois do 1º toque: dia 8", { falas: [nossa("2027-01-04T10:00"), nossa("2027-01-07T10:00", "REGUA")], toques: [toque("SEM_RESPOSTA", 1, "2027-01-07T10:00")] }, "SEM_RESPOSTA 2 2027-01-12", "2027-01-07T12:00"],
@@ -61,6 +66,37 @@ const casos = [
   ["parada há 60 dias e devolvida: recomeça no dia seguinte", { devolvidaEm: d("2027-03-04T12:00") }, "SEM_RESPOSTA 1 2027-03-05", "2027-03-04T13:00"],
   ["volta marcada que passou e foi esquecida não segura", { retomarEm: d("2027-01-12T10:00") }, "SEM_RESPOSTA 1 2027-01-13", "2027-01-13T12:00"],
   ["descartada, trazida de volta e devolvida: não descarta de novo", { devolvidaEm: d("2027-01-20T10:00"), toques: [toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "FIM", "2027-02-15T12:00"],
+
+  // ---- proposta
+  ["recebeu o preço e sumiu: dúvidas no dia seguinte", preco([0]), "PROPOSTA 1 2027-01-05"],
+  ["preço na abertura, sem resposta de gente: segue como sem resposta", { ofertas: [oferta(0, "2027-01-04T10:00")] }, "SEM_RESPOSTA 1 2027-01-07"],
+  ["dia 3: primeira oferta", preco([0], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1)]), "PROPOSTA 2 2027-01-07 d1", "2027-01-05T12:00"],
+  ["dia 7: segunda oferta, com a primeira vencida", preco([0, 1], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1), toque("PROPOSTA", 2, "2027-01-07T10:00", C1)]), "PROPOSTA 3 2027-01-11 d2", "2027-01-07T12:00"],
+  ["segunda oferta espera a primeira vencer", { ...preco([0], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1), toque("PROPOSTA", 2, "2027-01-07T10:00", C1)]), ofertas: [oferta(0, "2027-01-04T11:05"), oferta(1, "2027-01-11T09:00", "2027-01-13T09:00")] }, "PROPOSTA 3 2027-01-14 d2", "2027-01-11T12:00"],
+  ["oferta atrasada não é pulada", preco([0], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1)]), "PROPOSTA 2 2027-01-07 d1", "2027-01-12T09:00"],
+  ["R$ 1.000 já foi dado na conversa: não repete, vai ao segundo", { ...preco([0, 1], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1)]), ofertas: [oferta(0, "2027-01-04T11:05"), oferta(1, "2027-01-04T11:05", "2027-01-06T12:00")] }, "PROPOSTA 3 2027-01-11 d2", "2027-01-05T12:00"],
+  ["R$ 800 já foi dado: vai ao encerramento", preco([0, 1, 2], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1)]), "PROPOSTA 4 2027-01-18", "2027-01-05T12:00"],
+  ["desconto seu, sem prazo: a régua não baixa mais", { ...preco([0, 1], [toque("PROPOSTA", 1, "2027-01-05T10:00", C1)]), ofertas: [oferta(0, "2027-01-04T11:05"), oferta(1, "2027-01-04T11:05")] }, "PROPOSTA 4 2027-01-18", "2027-01-05T12:00"],
+  ["terminou a proposta: reconquista em 60 dias", preco([0, 1, 2], [toque("PROPOSTA", 4, "2027-01-18T10:00", C1)], [nossa("2027-01-18T10:00", "REGUA")]), "RECONQUISTA 1 2027-03-19", "2027-01-20T12:00"],
+  // ---- reconquista
+  ["conversa parada há 40 dias: espera a reconquista", { etapa: "RESPONDEU", falas: CONVERSA }, "RECONQUISTA 1 2027-03-05", "2027-02-13T12:00"],
+  ["reconquista só uma vez: sem resposta, descarta", { etapa: "RESPONDEU", falas: [...CONVERSA, nossa("2027-03-05T10:00", "REGUA")], toques: [toque("RECONQUISTA", 1, "2027-03-05T10:00")] }, "DESCARTAR", "2027-03-12T12:00"],
+  ["antes dos 7 dias, espera", { etapa: "RESPONDEU", falas: [...CONVERSA, nossa("2027-03-05T10:00", "REGUA")], toques: [toque("RECONQUISTA", 1, "2027-03-05T10:00")] }, "FIM", "2027-03-08T12:00"],
+  ["respondeu à reconquista e sumiu: régua normal", { etapa: "RESPONDEU", falas: [...CONVERSA, nossa("2027-03-05T10:00", "REGUA"), dela("2027-03-08T09:00"), nossa("2027-03-08T09:05", "IA")], toques: [toque("RECONQUISTA", 1, "2027-03-05T10:00")] }, "SUMIU 1 2027-03-10", "2027-03-08T12:00"],
+  ["segunda vez parada: não reconquista de novo", { etapa: "RESPONDEU", falas: [...CONVERSA, nossa("2027-03-05T10:00", "REGUA"), dela("2027-03-08T09:00"), nossa("2027-03-08T09:05", "IA")], toques: [toque("RECONQUISTA", 1, "2027-03-05T10:00")] }, "FIM", "2027-05-20T12:00"],
+  ["nunca conversou: sem reconquista", { visitas: [d("2027-01-05T10:00")], toques: [toque("VIU_PREVIA", 3, "2027-01-15T10:00")] }, "FIM", "2027-03-20T12:00"],
+  ["quem recusou está descartado: fora", { etapa: "DESCARTADO", falas: CONVERSA }, "FORA", "2027-03-05T12:00"],
+  // ---- pix
+  ["Pix sem a sua confirmação: não cobra", pix({}), "ESPERA", "2027-01-05T18:00"],
+  ["Não caiu: ajuda no dia seguinte", pix({ naoCaiuEm: d("2027-01-05T09:00") }), "PIX 1 2027-01-05", "2027-01-05T09:30"],
+  ["depois da ajuda, precisa de outro Não caiu", { ...pix({ naoCaiuEm: d("2027-01-05T09:00") }), toques: [toque("PIX", 1, "2027-01-05T10:00", "c1")] }, "ESPERA", "2027-01-07T12:00"],
+  ["vencimento no dia 3", { ...pix({ naoCaiuEm: d("2027-01-06T09:00") }), toques: [toque("PIX", 1, "2027-01-05T10:00", "c1")] }, "PIX 2 2027-01-07", "2027-01-06T12:00"],
+  ["oferta de 48 h: lembrete 6 h antes", { ...pix({ expiraEm: d("2027-01-06T15:00"), naoCaiuEm: d("2027-01-05T20:00") }), toques: [toque("PIX", 1, "2027-01-05T10:00", "c1")] }, "PIX 2 2027-01-06", "2027-01-05T21:00"],
+  ["já lembrou: espera o vencimento", { ...pix({ naoCaiuEm: d("2027-01-08T09:00") }), toques: [toque("PIX", 2, "2027-01-07T10:00", "c1")] }, "ESPERA", "2027-01-08T12:00"],
+  ["venceu: com você", pix({}), "VOCE", "2027-01-09T12:00"],
+  ["venceu e devolvida: segue na proposta", { ...pix({}), devolvidaEm: d("2027-01-11T09:00") }, "PROPOSTA 1 2027-01-12", "2027-01-11T12:00"],
+  ["Pix pelo provedor não precisa de confirmação", pix({ confirmar: false }), "PIX 1 2027-01-05", "2027-01-05T09:00"],
+  ["escreveu sobre o Pix: falta a nossa resposta", { ...pix({}), falas: [...CONVERSA, dela("2027-01-05T09:00", "não abriu aqui")] }, "VOCE", "2027-01-05T10:00"],
 ];
 for (const [nome, x, esperado, agora] of casos) test(nome, () => assert.equal(resumo(plano(x, agora)), esperado));
 

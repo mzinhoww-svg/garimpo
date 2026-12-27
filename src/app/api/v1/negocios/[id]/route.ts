@@ -3,6 +3,7 @@ import { z } from "zod";
 import { corpo, ErroApi, ok, rota } from "@/lib/api";
 import { enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
+import { precoDoNegocio } from "@/lib/precos";
 import { diaDeRetomar } from "@/lib/regras";
 import { normalizarNumero } from "@/lib/telefone";
 
@@ -18,6 +19,7 @@ export const GET = rota<{ id: string }>(async (req, _, { id }) => {
   return ok({
     negocio: { ...n, eventos: undefined, previas: undefined, cobrancas: undefined },
     conversa: n.eventos.filter((e) => e.tipo === "MENSAGEM_ENVIADA" || e.tipo === "RESPOSTA_RECEBIDA").map((e) => ({ de: e.tipo === "MENSAGEM_ENVIADA" ? "nos" : "eles", texto: e.texto, em: e.criadoEm, automatica: e.automatica })),
+    preco: await precoDoNegocio(id).then(({ vigente, proximo, feito }) => ({ jaDito: feito >= 0, vigente, proximo: feito >= 0 ? proximo : null })),
     historico: n.eventos,
     previas: n.previas.map((p) => ({ ...p, link: `${base}/p/${p.slug}` })),
     cobrancas: n.cobrancas.map((c) => ({ ...c, link: `${base}/pagar/${c.token}` })),
