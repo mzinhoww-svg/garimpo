@@ -3,6 +3,7 @@ import "server-only";
 import { blake3Hex } from "@/lib/blake3";
 import { enderecoPublico, integracao } from "@/lib/config";
 import { db } from "@/lib/db";
+import { branchDoLink, branchDoSlug, comFotosDoPainel } from "@/lib/endereco-previa";
 import { paginaSimples } from "@/lib/html-seguro";
 import { renderizarPrevia } from "@/lib/previas";
 import { comRastreio, scriptRastreio } from "@/lib/rastreamento";
@@ -96,16 +97,17 @@ async function publicar(cfg: Cfg, branch: string, arquivos: Arquivo[], mensagem:
   return d.corpo.result.aliases?.[0] || `https://${branchDoSlug(branch)}.${projeto.subdomain || `${cfg.projeto}.pages.dev`}`;
 }
 
-/** Nome de branch que vira subdomínio: minúsculas, números e hífen, até 28 caracteres. */
-function branchDoSlug(slug: string) {
-  return (
-    slug
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 28)
-      .replace(/-+$/g, "") || "previa"
-  );
+/** Outra prévia usa este endereço? */
+const outraNoEndereco = async (id: string, link: string, soAtivas: boolean) =>
+  !!(await db.previa.findFirst({ where: { id: { not: id }, linkPublico: link, ...(soAtivas ? { status: { not: "DESCARTADA" } } : {}) }, select: { id: true } }));
+
+/** Endereço já publicado não muda (o cliente pode ter o link), a não ser que outra prévia ativa o use. */
+async function branchDaPrevia(p: { id: string; slug: string; linkPublico: string | null }) {
+  const atual = p.linkPublico && branchDoLink(p.linkPublico);
+  if (atual && !(await outraNoEndereco(p.id, p.linkPublico!, true))) return atual;
+  const novo = branchDoSlug(p.slug);
+  const ocupado = novo === atual || (await db.previa.findFirst({ where: { id: { not: p.id }, linkPublico: { startsWith: `https://${novo}.` } }, select: { id: true } }));
+  return ocupado ? branchDoSlug(`${p.slug}-${p.id.slice(-8)}`) : novo;
 }
 
 /** Endereço público do painel (https), se houver: sem ele a prévia no Cloudflare não tem para onde avisar. */
@@ -125,15 +127,16 @@ async function pixelDeVisita(slug: string) {
 export async function publicarPrevia(previaId: string): Promise<{ link: string }> {
   const cfg = await configPages();
   if (!cfg) throw new CloudflareErro("Ligue o Cloudflare Pages em Conexões → Publicação.");
-  const p = await db.previa.findUnique({ where: { id: previaId }, select: { id: true, slug: true, negocio: { select: { nome: true } } } });
+  const p = await db.previa.findUnique({ where: { id: previaId }, select: { id: true, slug: true, linkPublico: true, negocio: { select: { nome: true } } } });
   if (!p) throw new CloudflareErro("Prévia não encontrada.");
-  const html = await renderizarPrevia(p.slug, false);
-  if (html === null || html === "expirada") throw new CloudflareErro("Essa prévia está expirada ou descartada: gere outra para publicar.");
+  const pagina = await renderizarPrevia(p.slug, false);
+  if (pagina === null || pagina === "expirada") throw new CloudflareErro("Essa prévia está expirada ou descartada: gere outra para publicar.");
+  const html = comFotosDoPainel(pagina, await basePublica());
   const pixel = await pixelDeVisita(p.slug);
   const final = pixel ? comRastreio(html, pixel) : html;
   const link = await publicar(
     cfg,
-    branchDoSlug(p.slug),
+    await branchDaPrevia(p),
     [{ caminho: "index.html", conteudo: final, tipo: "text/html" }],
     `Prévia de ${p.negocio.nome}`,
     "/*\n  X-Robots-Tag: noindex\n  Referrer-Policy: strict-origin-when-cross-origin\n",
@@ -147,7 +150,9 @@ export async function tirarPreviaDoAr(previaId: string) {
   const cfg = await configPages();
   const p = await db.previa.findUnique({ where: { id: previaId }, select: { id: true, slug: true, linkPublico: true } });
   if (!cfg || !p?.linkPublico) return;
-  await publicar(cfg, branchDoSlug(p.slug), [{ caminho: "index.html", conteudo: paginaSimples("Prévia fora do ar", "Esta prévia ficou no ar pelo tempo combinado. Peça um link novo."), tipo: "text/html" }], "Prévia retirada");
+  // Endereço dividido com outra prévia ativa: tirar do ar derrubaria a dela.
+  const branch = branchDoLink(p.linkPublico) ?? branchDoSlug(p.slug);
+  if (!(await outraNoEndereco(p.id, p.linkPublico, true))) await publicar(cfg, branch, [{ caminho: "index.html", conteudo: paginaSimples("Prévia fora do ar", "Esta prévia ficou no ar pelo tempo combinado. Peça um link novo."), tipo: "text/html" }], "Prévia retirada");
   await db.previa.update({ where: { id: p.id }, data: { publicadaEm: null } });
 }
 

@@ -3,11 +3,11 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
- *   PARTE=envio ou PARTE=robo roda só metade (as duas podem rodar juntas).
+ *   PARTE=envio, PARTE=robo ou PARTE=regua roda só uma parte (as três podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -17,7 +17,7 @@ import path from "node:path";
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
 const PARTE = process.env.PARTE ?? "";
-const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : 0));
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,6 +25,7 @@ const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
 // ------------------------------------------------------------ WhatsApp e IA de mentira
 const saiu = [];
 let modo = "normal";
+let naConsulta = null;
 let pedidosIa = [];
 let resposta = { acao: "responder", mensagem: "Oi! Claro, te explico." };
 const ler = async (q) => { let b = ""; for await (const p of q) b += p; return b ? JSON.parse(b) : {}; };
@@ -32,6 +33,9 @@ const json = (r, o, s = 200) => { r.writeHead(s, { "content-type": "application/
 const wa = http.createServer(async (q, r) => {
   const d = await ler(q);
   if (q.url === "/estado") return json(r, { estado: "conectado", qr: null, numero: "5511911111111" });
+  if (q.url === "/verificar") await naConsulta?.();
+  if (q.url === "/verificar" && modo === "consulta_falha") return json(r, { motivo: "consulta_falhou" }, 502);
+  if (q.url === "/verificar" && modo === "sem_whatsapp") return json(r, { achado: null });
   if (q.url === "/verificar") return json(r, { achado: { jid: `${d.telefone}@s.whatsapp.net` } });
   if (q.url === "/enviar") {
     if (modo === "desconectado") return json(r, { motivo: "desconectado" }, 409);
@@ -48,7 +52,26 @@ const ia = http.createServer(async (q, r) => {
   json(r, { choices: [{ message: { content: JSON.stringify(d) }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
 }).listen(IA);
 
-const env = { ...process.env, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
+// Cloudflare de mentira: guarda o que está no ar em cada endereço.
+const noAr = {};
+const arquivos = {};
+const cf = http.createServer(async (q, r) => {
+  const partes = []; for await (const p of q) partes.push(p);
+  const bruto = Buffer.concat(partes);
+  const certo = (result) => json(r, { success: true, result });
+  if (q.url.endsWith("/upload-token")) return certo({ jwt: "j" });
+  if (q.url.endsWith("/check-missing")) return certo(JSON.parse(bruto).hashes);
+  if (q.url.endsWith("/assets/upload")) { for (const a of JSON.parse(bruto)) arquivos[a.key] = Buffer.from(a.value, "base64").toString(); return certo({}); }
+  if (q.url.endsWith("/deployments")) {
+    const f = await new Response(bruto, { headers: { "content-type": q.headers["content-type"] } }).formData();
+    noAr[f.get("branch")] = arquivos[JSON.parse(f.get("manifest"))["/index.html"]];
+    return certo({ url: "https://x.previas.pages.dev", aliases: [`https://${f.get("branch")}.previas.pages.dev`] });
+  }
+  certo({ name: "previas", subdomain: "previas.pages.dev" });
+}).listen(IA + 1);
+const desvio = `const f = globalThis.fetch; globalThis.fetch = (u, o) => f(typeof u === "string" ? u.replace("https://api.cloudflare.com", "http://127.0.0.1:${IA + 1}") : u, o);`;
+
+const env = { ...process.env, NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(desvio)}`, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
 execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push"], { env, stdio: "ignore" });
 const db = new (createRequire(import.meta.url)("better-sqlite3"))(BANCO);
 db.prepare("insert into ChaveApi(id,nome,prefixo,hash,ativa,chamadas,criadoEm) values('k','teste','gar_chave',?,1,0,?)").run(createHash("sha256").update(CHAVE).digest("hex"), new Date().toISOString());
@@ -88,6 +111,7 @@ const prova = async (nome, f) => {
 try {
   await subir();
   await api("PUT", "/conversas/travas", { pausado: false, somenteTeste: false, limiteDia: 2 });
+  await api("PUT", "/travas", { id: "horario", ligado: false });
 
   await prova("intervalo: de 8 primeiras mensagens simultâneas sai 1", async () => {
     const ns = await Promise.all(Array.from({ length: 8 }, () => novo()));
@@ -153,6 +177,73 @@ try {
     assert.equal((await enviar(await novo(tel))).erro, "pediu_parar");
     const r = await fetch(`http://127.0.0.1:${APP}/api/v1/bloqueios`, { method: "DELETE", headers: { authorization: `Bearer ${CHAVE}` } });
     assert.equal(r.status, 405);
+  });
+
+  await prova("limite cheio: contato novo espera, resposta a quem escreveu sai", async () => {
+    const n = await novo();
+    await chega(n.whatsapp, "vi o site de vocês, quanto custa?");
+    await api("PUT", "/travas", { id: "limiteDia", valor: 1 });
+    assert.equal((await enviar(await novo())).erro, "limite_diario");
+    assert.equal((await enviar(n)).status, 200);
+    assert.equal((await enviar(n)).erro, "limite_diario", "depois de respondida, a próxima já é retomada");
+    await api("PUT", "/travas", { id: "limiteDia", valor: 500 });
+  });
+  await prova("fora do horário: contato novo espera, resposta a quem escreveu sai", async () => {
+    const n = await novo();
+    await chega(n.whatsapp, "vocês atendem agora?");
+    // Um dia da semana que não é hoje nem amanhã.
+    await api("PUT", "/travas", { id: "horario", ligado: true, inicio: "09:00", fim: "18:00", dias: [(new Date().getUTCDay() + 3) % 7] });
+    assert.equal((await enviar(await novo())).erro, "fora_do_horario");
+    assert.equal((await enviar(n)).status, 200);
+    await api("PUT", "/travas", { id: "horario", ligado: false });
+  });
+  await prova("quem já tem site próprio não recebe a abertura; Instagram não é site", async () => {
+    const cria = async (site) => ({ id: (await api("POST", "/negocios", { nome: `Loja ${++seq}`, whatsapp: numero(), site })).negocio.id });
+    assert.equal((await enviar(await cria("https://www.lojadois.com.br"))).erro, "tem_site");
+    assert.equal((await enviar(await cria("https://instagram.com/lojadois"))).status, 200);
+  });
+  await prova("consulta que falha não marca sem WhatsApp; consulta que nega, marca", async () => {
+    const sem = async (n) => (await api("GET", `/negocios/${n.id}`)).negocio.semWhatsapp;
+    const [a, b] = [await novo(), await novo()];
+    modo = "consulta_falha";
+    assert.equal((await enviar(a)).erro, "consulta_falhou");
+    assert.equal(await sem(a), false);
+    modo = "normal";
+    assert.equal((await enviar(a)).status, 200);
+    modo = "sem_whatsapp";
+    assert.equal((await enviar(b)).erro, "sem_whatsapp");
+    assert.equal(await sem(b), true);
+    modo = "normal";
+  });
+
+  await prova("prévias de nomes parecidos não dividem o endereço, nem derrubam uma à outra", async () => {
+    const iv = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm", createHash("sha256").update(env.APP_SECRET).digest(), iv);
+    const corpo = Buffer.concat([c.update("t"), c.final()]);
+    config("integracao.publicacao.cloudflare_pages", { accountId: "a", apiToken: ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), corpo.toString("base64url")].join("."), projeto: "previas", automatico: true });
+    db.prepare("insert or ignore into Modelo(id,nome,slug,html,atualizadoEm) values('cf','CF','cf','<html><body>{{nome}}<img src=''/modelos/a.webp''></body></html>',?)").run(new Date().toISOString());
+    const branch = (link) => new URL(link).hostname.split(".")[0];
+    const cria = async (nome) => {
+      const n = (await api("POST", "/negocios", { nome, whatsapp: numero() })).negocio;
+      const p = await api("POST", "/previas", { negocioId: n.id, modeloId: "cf" });
+      return { id: p.previa.id, link: p.link, nome };
+    };
+    const [a, b] = [await cria("Consultorio Odontologico Exemplo Um"), await cria("Consultorio Odontologico Exemplo Dois")];
+    assert.notEqual(a.link, b.link);
+    for (const p of [a, b]) assert.ok(noAr[branch(p.link)].includes(p.nome));
+    assert.ok(noAr[branch(a.link)].includes("https://painel.exemplo/modelos/a.webp"), "foto quebrada fora do painel");
+    // Como ficou em produção: a descartada guarda o endereço da outra.
+    db.prepare("update Previa set linkPublico=? where id=?").run(a.link, b.id);
+    await api("PATCH", `/previas/${b.id}`, { status: "DESCARTADA" });
+    assert.ok(noAr[branch(a.link)].includes(a.nome), "derrubou a prévia da outra");
+    assert.equal((await api("PATCH", `/previas/${a.id}`, { publicar: true })).link, a.link, "mudou um endereço já enviado");
+    await api("PATCH", `/previas/${b.id}`, { status: "RASCUNHO" });
+    const nova = (await api("PATCH", `/previas/${b.id}`, { publicar: true })).link;
+    assert.notEqual(nova, a.link);
+    assert.ok(noAr[branch(a.link)].includes(a.nome) && noAr[branch(nova)].includes(b.nome));
+    await api("PATCH", `/previas/${a.id}`, { status: "DESCARTADA" });
+    assert.match(noAr[branch(a.link)], /fora do ar/);
+    db.prepare("delete from Config where chave='integracao.publicacao.cloudflare_pages'").run();
   });
 
   // ---------------------------------------------------------------- avisos e IA
@@ -328,6 +419,195 @@ try {
     assert.equal(avisos().length, antes);
     await api("PUT", "/conversas/ia", { modo: "automatico" });
   });
+
+  // ---------------------------------------------------------------- régua
+  parte = "regua";
+  if (!PARTE || PARTE === "regua") {
+    config("ativo.ia", "nenhuma"); // sem IA: o assunto da conversa é o padrão, e ninguém responde sozinho
+    await api("PUT", "/conversas/ia", { modo: "desligado" });
+    await api("PUT", "/travas", { id: "horario", ligado: true, inicio: "00:00", fim: "23:59", dias: [0, 1, 2, 3, 4, 5, 6] });
+  }
+  const DIA = 86_400_000;
+  const regua = (x) => config("regua", { ligada: true, ligadaEm: new Date().toISOString(), revisar: 0, degrau: 1, intervaloMinSeg: 0, intervaloMaxSeg: 0, novosPct: 100, ...x });
+  const desligar = () => regua({ ligada: false });
+  const envelhecer = (n, dias) => { for (const t of ["Evento", "Toque"]) for (const e of db.prepare(`select id, criadoEm from ${t} where negocioId=?`).all(n.id)) db.prepare(`update ${t} set criadoEm=? where id=?`).run(noBanco(Date.now() - new Date(e.criadoEm).getTime() + dias * DIA), e.id); };
+  const comPrevia = (n) => { db.prepare("insert or ignore into Modelo(id,nome,slug,html,atualizadoEm) values('mod','M','m','<html><body>{{nome}}</body></html>',?)").run(noBanco(0)); db.prepare("insert into Previa(id,slug,modeloId,negocioId,criadoEm,expiraEm) values(?,?,'mod',?,?,?)").run(`p${n.id}`, `s${n.id}`, n.id, noBanco(9 * DIA), noBanco(-DIA)); return n; };
+  const parado = async (dias = 4) => { const n = comPrevia(await contatado()); envelhecer(n, dias); return n; };
+  const naFila = async (n) => (await api("GET", "/regua")).fila.find((i) => i.negocioId === n.id);
+  const toques = (n) => db.prepare("select * from Toque where negocioId=? order by criadoEm").all(n.id);
+  await prova("régua desligada: a simulação mostra o passo, e nada sai", async () => {
+    desligar();
+    const n = await parado();
+    const i = await naFila(n);
+    assert.deepEqual([i.estado, i.sequencia, i.passo], ["AGENDADA", "SEM_RESPOSTA", 1]);
+    await dorme(3000);
+    assert.equal(para(n).length, 1);
+    assert.equal(db.prepare("select count(*) c from Toque").get().c, 0);
+  });
+  await prova("dia 3: sai uma mensagem só, com os dados do envio e a prévia renovada", async () => {
+    const n = (await api("GET", "/regua")).fila.map((i) => ({ id: i.negocioId }))[0];
+    n.whatsapp = (await ficha(n)).whatsapp;
+    regua();
+    assert.ok(await ate(() => para(n).length === 2), "não enviou");
+    await dorme(3000);
+    assert.equal(para(n).length, 2, "enviou de novo");
+    const [t] = toques(n);
+    assert.equal(t.status, "ENVIADO"); assert.ok(["A", "B"].includes(t.versao)); assert.equal(t.ramo, "outros"); assert.ok(t.hora >= 0 && t.eventoId && t.mensagemId);
+    assert.match(para(n)[1], /exemplo de página/); assert.doesNotMatch(para(n)[1], /[[\]]/);
+    assert.ok(new Date(db.prepare("select expiraEm from Previa where negocioId=?").get(n.id).expiraEm) > new Date(Date.now() + 7 * DIA), "mandaria link vencido");
+    assert.equal((await naFila(n)).passo, 2);
+    desligar();
+  });
+  await prova("intervalo: de 4 na vez sai 1", async () => {
+    const ns = await Promise.all([parado(), parado(), parado(), parado()]);
+    regua({ intervaloMinSeg: 600, intervaloMaxSeg: 600 });
+    await ate(() => ns.some((n) => para(n).length === 2));
+    await dorme(3000);
+    assert.equal(ns.filter((n) => para(n).length === 2).length, 1);
+    desligar();
+    for (const n of ns) await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
+  await prova("dois relógios ao mesmo tempo: cada um recebe uma vez", async () => {
+    const ns = await Promise.all([parado(), parado(), parado()]);
+    const outro = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(APP + 5)], { env, stdio: "ignore" });
+    try {
+      assert.ok(await ate(() => fetch(`http://127.0.0.1:${APP + 5}/entrar`, { redirect: "manual" }).catch(() => null)), "o segundo não subiu");
+      regua();
+      assert.ok(await ate(() => ns.every((n) => para(n).length >= 2), 20_000), "não enviou a todos");
+      await dorme(3000);
+      assert.deepEqual(ns.map((n) => para(n).length), [2, 2, 2]);
+    } finally { outro.kill("SIGKILL"); desligar(); }
+  });
+  await prova("resposta que chega durante o envio cancela o passo", async () => {
+    const n = await parado();
+    // Sem o destino guardado, a consulta do número abre uma janela antes da última conferência.
+    db.prepare("update Negocio set whatsappJid=null where id=?").run(n.id);
+    let soltar; const espera = new Promise((r) => (soltar = r)); const chegou = new Promise((r) => (naConsulta = async () => { r(); await espera; }));
+    regua();
+    await chegou;
+    await chega(n.whatsapp, "oi, me explica melhor como funciona");
+    naConsulta = null; soltar();
+    await dorme(2500);
+    assert.equal(para(n).length, 1);
+    assert.equal(toques(n).length, 0);
+    assert.equal((await naFila(n)).estado, "VOCE");
+    desligar();
+  });
+  await prova("resposta que chega com a mensagem já saindo fica sem resposta nossa, e a régua para", async () => {
+    const n = await parado();
+    regua();
+    assert.ok(await ate(() => db.prepare("select 1 from Envio where negocioId=? and status='PENDENTE'").get(n.id)), "não começou");
+    await chega(n.whatsapp, "quanto custa?");
+    assert.ok(await ate(() => toques(n)[0]?.status === "ENVIADO"), "não enviou");
+    assert.equal((await naFila(n)).estado, "VOCE");
+    desligar();
+  });
+  await prova("app que caiu no meio do envio: o que saiu vale, o que não saiu volta, a dúvida pausa", async () => {
+    const [saiuJa, naoSaiu, duvida] = [await parado(), await parado(), await parado()];
+    regua({ proximoToqueEm: new Date(Date.now() + DIA).toISOString() });
+    const env2 = (n, s) => db.prepare("insert into Envio(id,negocioId,automatico,primeira,resposta,status,criadoEm) values(?,?,1,0,0,?,?)").run(`q${n.id}`, n.id, s, noBanco(9 * 60_000));
+    env2(saiuJa, "ENVIADO"); env2(duvida, "PENDENTE");
+    for (const n of [saiuJa, naoSaiu, duvida]) db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,ramo,hora,status,criadoEm) values(?,?,'SEM_RESPOSTA',1,'0','outros',10,'PENDENTE',?)").run(`t${n.id}`, n.id, noBanco(10 * 60_000));
+    assert.ok(await ate(() => toques(duvida)[0].status === "INCERTO" && toques(saiuJa)[0].status === "ENVIADO" && !toques(naoSaiu).length), "não acertou");
+    await dorme(300);
+    assert.equal((await naFila(duvida)).estado, "PAUSADA");
+    desligar();
+    for (const n of [saiuJa, naoSaiu, duvida]) await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
+  await prova("limite por dia vale para a régua mesmo com a trava desligada", async () => {
+    const n = await parado();
+    await api("PUT", "/travas", { id: "limiteDia", valor: 1 });
+    await api("PUT", "/travas", { id: "limiteDia", ligado: false });
+    regua();
+    await dorme(3000);
+    assert.equal(para(n).length, 1);
+    desligar();
+    await api("PUT", "/travas", { id: "limiteDia", ligado: true, valor: 500 });
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
+  await prova("revisão: nada sai sem o sim, e o texto aprovado é o que sai", async () => {
+    const n = await parado();
+    const antes = avisos().length;
+    regua({ revisar: 500 });
+    const linha = () => db.prepare("select * from Regua where negocioId=?").get(n.id);
+    assert.ok(await ate(() => linha()?.estado === "REVISAO"), "não pôs em revisão");
+    await dorme(2500);
+    assert.equal(para(n).length, 1);
+    assert.ok(await ate(() => avisos().length === antes + 1), "não avisou o dono");
+    db.prepare("update Regua set estado='APROVADA', texto='Texto aprovado' where negocioId=?").run(n.id);
+    assert.ok(await ate(() => para(n).length === 2), "não saiu depois do sim");
+    assert.equal(para(n)[1], "Texto aprovado");
+    desligar();
+  });
+  await prova("texto aprovado que não saiu agora continua aprovado", async () => {
+    const n = await parado();
+    regua({ revisar: 500 });
+    const linha = () => db.prepare("select * from Regua where negocioId=?").get(n.id);
+    assert.ok(await ate(() => linha()?.estado === "REVISAO"));
+    db.prepare("update Regua set estado='APROVADA', texto='Editado', adiadaAte=? where negocioId=?").run(noBanco(-3_600_000), n.id);
+    await dorme(2500);
+    assert.deepEqual([linha().estado, linha().texto], ["APROVADA", "Editado"]);
+    desligar();
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
+  await prova("viu a prévia passa na frente; sem prévia, para e explica", async () => {
+    const [comum, viu] = [await parado(), await parado()];
+    const sem = await contatado(); envelhecer(sem, 4);
+    for (const [id, tipo, valor, dias] of [["e1", "SAIU", 3, 3], ["e2", "SAIU", 45, 2]]) db.prepare("insert into EventoPrevia(id,previaId,sessao,tipo,valor,criadoEm) values(?,?,'s',?,?,?)").run(id, `p${viu.id}`, tipo, valor, noBanco(dias * DIA));
+    assert.equal((await naFila(viu)).sequencia, "VIU_PREVIA");
+    regua();
+    assert.ok(await ate(() => para(comum).length === 2 && para(viu).length === 2), "não enviou");
+    const ordem = saiu.map((s) => s.para);
+    assert.ok(ordem.lastIndexOf(viu.whatsapp) < ordem.lastIndexOf(comum.whatsapp), "ordem errada");
+    assert.ok(await ate(async () => (await naFila(sem)).estado === "PAUSADA"));
+    assert.equal(para(sem).length, 1);
+    desligar();
+  });
+  await prova("pular, pausar e devolver", async () => {
+    const n = await parado();
+    assert.equal((await api("POST", `/regua/${n.id}`, { acao: "pular" })).status, 200);
+    assert.equal((await naFila(n)).passo, 2);
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+    assert.equal((await naFila(n)).estado, "PAUSADA");
+    await api("POST", `/regua/${n.id}`, { acao: "devolver" });
+    assert.equal((await naFila(n)).estado, "AGENDADA");
+  });
+  await prova("envio sem confirmação não se repete: o negócio fica pausado", async () => {
+    const n = await parado();
+    modo = "sem_confirmacao";
+    regua();
+    assert.ok(await ate(async () => (await naFila(n)).estado === "PAUSADA"), "não pausou");
+    modo = "normal";
+    await dorme(3000);
+    assert.equal(para(n).length, 2);
+    desligar();
+  });
+  await prova("7 dias depois do encerramento, sem resposta: descartado", async () => {
+    const n = await parado(20);
+    db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,ramo,hora,status,criadoEm) values('fim',?,'SEM_RESPOSTA',2,'0','outros',10,'ENVIADO',?)").run(n.id, noBanco(8 * DIA));
+    regua();
+    assert.ok(await ate(async () => (await ficha(n)).etapa === "DESCARTADO"), "não descartou");
+    db.prepare("update Negocio set etapa='CONTATADO' where id=?").run(n.id);
+    await dorme(2500);
+    assert.equal((await ficha(n)).etapa, "CONTATADO", "descartou de novo");
+    assert.equal(para(n).length, 1);
+    desligar();
+  });
+  await prova("contatos novos têm teto quando a régua está ligada", async () => {
+    regua({ novosPct: 1, proximoToqueEm: new Date(Date.now() + DIA).toISOString() });
+    assert.equal((await enviar(await novo())).erro, "limite_novos");
+    desligar();
+  });
+  await prova("pedidos demais para parar: a régua se desliga e avisa", async () => {
+    const n = await parado();
+    const antes = avisos().length;
+    for (let i = 0; i < 25; i++) { db.prepare("insert into Envio(id,negocioId,automatico,primeira,resposta,status,criadoEm) values(?,?,1,1,0,'ENVIADO',?)").run(`x${i}`, `x${i}`, noBanco(DIA)); if (i < 4) db.prepare("insert into PediuParar(chave,origem,criadoEm) values(?,'conversa',?)").run(`x${i}`, noBanco(DIA)); }
+    regua();
+    assert.ok(await ate(() => avisos().length === antes + 1), "não avisou");
+    const c = (await api("GET", "/regua")).regua;
+    assert.equal(c.ligada, false); assert.match(c.parada.motivo, /pediram para parar/);
+    assert.equal(para(n).length, 1);
+  });
   parte = "envio";
   await prova("aviso que não saiu antes de um reinício sai depois", async () => {
     modo = "desconectado";
@@ -344,7 +624,7 @@ try {
   });
 } finally {
   app?.kill("SIGKILL");
-  wa.close(); ia.close(); db.close();
+  wa.close(); ia.close(); cf.close(); db.close();
   rmSync(PASTA, { recursive: true, force: true });
 }
 console.log(falhas ? `\n${falhas} falharam` : "\ntudo certo");

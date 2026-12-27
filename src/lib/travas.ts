@@ -4,6 +4,7 @@ import { configConversa, salvarConversa } from "@/lib/config";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { lerAgente, salvarAgente } from "@/lib/ia/config";
+import type { Horario } from "@/lib/regras";
 
 /**
  * Travas: cada uma liga, desliga e se ajusta sozinha (página Travas e
@@ -16,7 +17,7 @@ export type Travas = {
   modoTeste: { ligado: boolean; numeros: string[] };
   limiteDia: { ligado: boolean; valor: number };
   espacamento: { ligado: boolean; minSeg: number; maxSeg: number };
-  horario: { ligado: boolean; inicio: string; fim: string; dias: number[] };
+  horario: Horario;
   iaPorConversa: { ligado: boolean; valor: number };
   iaPorDia: { ligado: boolean; valor: number };
   iaAtraso: { ligado: boolean; minSeg: number; maxSeg: number };
@@ -38,7 +39,7 @@ type Extras = {
 const EXTRAS_PADRAO: Extras = {
   limiteDia: true,
   espacamento: true,
-  horario: { ligado: false, inicio: "08:00", fim: "20:00", dias: [1, 2, 3, 4, 5, 6] },
+  horario: { ligado: true, inicio: "09:00", fim: "18:00", dias: [1, 2, 3, 4, 5] },
   iaPorConversa: true,
   iaPorDia: true,
   iaAtraso: true,
@@ -114,7 +115,7 @@ export async function salvarTrava<K extends IdTrava>(id: K, dados: Partial<Trava
     case "horario": {
       const m = t as Travas["horario"];
       const dias = [...new Set((m.dias ?? []).map(Number).filter((d) => d >= 0 && d <= 6))].sort();
-      await gravarExtras({ ...x, horario: { ligado: !!m.ligado, inicio: hora(m.inicio, "08:00"), fim: hora(m.fim, "20:00"), dias: dias.length ? dias : [1, 2, 3, 4, 5] } });
+      await gravarExtras({ ...x, horario: { ligado: !!m.ligado, inicio: hora(m.inicio, "09:00"), fim: hora(m.fim, "18:00"), dias: dias.length ? dias : [1, 2, 3, 4, 5] } });
       break;
     }
     case "iaPorConversa": {
@@ -142,14 +143,4 @@ export async function salvarTrava<K extends IdTrava>(id: K, dados: Partial<Trava
     }
   }
   return (await lerTravas())[id];
-}
-
-/** Agora está dentro do horário de envio? (fuso do negócio, padrão São Paulo) */
-export function dentroDoHorario(h: Travas["horario"], agora = new Date(), fuso = process.env.TZ_NEGOCIO || "America/Sao_Paulo") {
-  if (!h.ligado) return true;
-  const partes = new Intl.DateTimeFormat("en-US", { timeZone: fuso, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(agora);
-  const dia = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(partes.find((p) => p.type === "weekday")!.value);
-  const hm = `${partes.find((p) => p.type === "hour")!.value.replace("24", "00")}:${partes.find((p) => p.type === "minute")!.value}`;
-  if (!h.dias.includes(dia)) return false;
-  return h.inicio <= h.fim ? hm >= h.inicio && hm < h.fim : hm >= h.inicio || hm < h.fim;
 }

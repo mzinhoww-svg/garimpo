@@ -54,6 +54,18 @@ export async function linkDaPrevia(slug: string, req?: Request) {
   return p?.linkPublico || `${await enderecoPublico(req)}/p/${slug}`;
 }
 
+/** Null se o sistema não tem endereço público: um link de localhost não abre no celular de ninguém. Vale por pelo menos uma semana: a prévia perto de vencer (ou vencida) ganha prazo novo. */
+export async function linkValido(p: { id: string; slug: string; expiraEm: Date }): Promise<{ link: string; ate: Date } | null> {
+  const link = await linkDaPrevia(p.slug);
+  if (!/^https:\/\/[^/]*\.[a-z]/i.test(link)) return null;
+  let ate = p.expiraEm;
+  if (ate.getTime() < Date.now() + 7 * 86_400_000) {
+    ate = new Date(Date.now() + Math.max(8, (await configGeral()).validadePreviaDias) * 86_400_000);
+    await db.previa.update({ where: { id: p.id }, data: { expiraEm: ate } });
+  }
+  return { link, ate };
+}
+
 /** HTML final da prévia (null se não existe; "expirada" depois do prazo). */
 export async function renderizarPrevia(slug: string, contarVisita = false): Promise<string | null | "expirada"> {
   const p = await db.previa.findUnique({ where: { slug }, include: { modelo: true, negocio: true } });

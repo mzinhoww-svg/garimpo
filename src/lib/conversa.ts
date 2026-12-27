@@ -3,12 +3,13 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { avisarDono, despacharAvisos, porTras } from "@/lib/avisos";
 import { bloquearContato, importarPedidosAntigos, pediuParar, TEXTO_PARAR } from "@/lib/bloqueios";
-import { configConversa, salvarConversa, trancarEnvio } from "@/lib/config";
+import { configConversa, configRegua, salvarConversa, trancarEnvio } from "@/lib/config";
 import { db } from "@/lib/db";
 import { checarTexto, type Violacao } from "@/lib/lista-negra";
 import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 import { salvarMidia } from "@/lib/midia";
-import { inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica } from "@/lib/regras";
+import { dentroDoHorario, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica } from "@/lib/regras";
+import { temSiteProprio } from "@/lib/site";
 import { mesmoNumero, variantes } from "@/lib/telefone";
 import { ErroVoz, falar, transcrever } from "@/lib/voz";
 import { certezaQueNaoSaiu, whatsapp, type Recebida } from "@/lib/whatsapp";
@@ -16,7 +17,8 @@ import { certezaQueNaoSaiu, whatsapp, type Recebida } from "@/lib/whatsapp";
 /**
  * Conversa: o único caminho de envio. Toda mensagem passa pelas travas, na
  * ordem: pediu para parar, pausado, conversa parada, descartado, sem WhatsApp, modo teste,
- * limite diário, espaçamento entre primeiras mensagens, lista negra e conexão.
+ * horário, limite diário, espaçamento entre primeiras mensagens, lista negra e conexão.
+ * Responder a quem escreveu por último não passa por horário, limite diário nem espaçamento.
  */
 
 export type Bloqueio =
@@ -30,6 +32,10 @@ export type Bloqueio =
   | "sem_whatsapp"
   | "modo_teste"
   | "limite_diario"
+  | "limite_novos"
+  | "tem_site"
+  | "consulta_falhou"
+  | "conversa_andou"
   | "espacamento"
   | "lista_negra"
   | "sem_provedor"
@@ -51,14 +57,9 @@ export class EnvioBloqueado extends Error {
 
 type Cliente = Prisma.TransactionClient | typeof db;
 
-/** Automáticos de hoje: os que saíram mais os reservados que ainda podem ter saído. */
-export async function enviosDeHoje(c: Cliente = db) {
-  const hoje = { gte: inicioDoDia() };
-  const [enviados, abertos] = [
-    await c.evento.count({ where: { tipo: "MENSAGEM_ENVIADA", porAgente: true, criadoEm: hoje } }),
-    await c.envio.count({ where: { automatico: true, status: { in: ["PENDENTE", "INCERTO"] }, criadoEm: hoje } }),
-  ];
-  return enviados + abertos;
+/** Contatos novos e retomadas de hoje, mais os reservados que ainda podem ter saído. Resposta a quem escreveu não conta. */
+export async function enviosDeHoje(c: Cliente = db, soNovos = false) {
+  return c.envio.count({ where: { automatico: true, resposta: false, ...(soNovos ? { primeira: true } : {}), status: { not: "FALHOU" }, criadoEm: { gte: inicioDoDia() } } });
 }
 
 /** Depois disso, uma reserva sem resposta é de um envio interrompido (o app reiniciou no meio). */
@@ -67,12 +68,20 @@ const RESERVA_VENCE_MS = 3 * 60_000;
 const carregar = (id: string, c: Cliente = db) =>
   c.negocio.findUnique({
     where: { id },
-    select: { id: true, whatsapp: true, whatsappJid: true, semWhatsapp: true, conversaPausada: true, etapa: true, _count: { select: { eventos: { where: { tipo: "MENSAGEM_ENVIADA" } } } } },
+    select: { id: true, site: true, whatsapp: true, whatsappJid: true, semWhatsapp: true, conversaPausada: true, etapa: true, _count: { select: { eventos: { where: { tipo: "MENSAGEM_ENVIADA" } } } } },
   });
 type Alvo = NonNullable<Awaited<ReturnType<typeof carregar>>>;
 
-async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = db): Promise<EnvioBloqueado | null> {
-  const { lerExtras, dentroDoHorario } = await import("@/lib/travas");
+const DE_GENTE = { tipo: "RESPOSTA_RECEBIDA", automatica: false };
+
+/** Quem falou por último foi uma pessoa do outro lado? Então o próximo envio é uma resposta. */
+async function esperaResposta(negocioId: string, c: Cliente) {
+  const u = await c.evento.findFirst({ where: { negocioId, OR: [{ tipo: "MENSAGEM_ENVIADA" }, { tipo: "RESPOSTA_RECEBIDA", automatica: false }] }, orderBy: { criadoEm: "desc" }, select: { tipo: true } });
+  return u?.tipo === "RESPOSTA_RECEBIDA";
+}
+
+async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = db, retomada = false): Promise<EnvioBloqueado | null> {
+  const { lerExtras } = await import("@/lib/travas");
   const cfg = await configConversa(c);
   const t = await lerExtras(c);
   const parou = await pediuParar({ whatsapp: n.whatsapp, jid: n.whatsappJid }, c);
@@ -82,14 +91,21 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
   if (n.etapa === "DESCARTADO") return new EnvioBloqueado("descartado", "Negócio descartado. Volte a etapa para conversar.");
   if (!n.whatsapp || n.semWhatsapp) return new EnvioBloqueado("sem_whatsapp", "Este negócio não tem WhatsApp.");
   if (cfg.somenteTeste && !mesmoNumero(n.whatsapp, cfg.numerosTeste)) return new EnvioBloqueado("modo_teste", "Modo teste ligado: só envia para os números de teste.");
-  if (!manual && !dentroDoHorario(t.horario)) return new EnvioBloqueado("fora_do_horario", `Fora do horário de envio (${t.horario.inicio} às ${t.horario.fim}). Mude em Travas.`);
+  const livre = manual || (!retomada && (await esperaResposta(n.id, c)));
+  if (primeira && !livre && temSiteProprio(n.site)) return new EnvioBloqueado("tem_site", `Este negócio já tem site (${n.site}). Se mesmo assim quiser falar com ele, envie pelo painel.`);
+  if (!livre && !dentroDoHorario(t.horario)) return new EnvioBloqueado("fora_do_horario", `Fora do horário de envio (${t.horario.inicio} às ${t.horario.fim}, sem feriados). Mude em Travas.`);
   if (primeira) {
     const aberto = await c.envio.findFirst({ where: { negocioId: n.id, status: { in: ["PENDENTE", "INCERTO"] } }, orderBy: { criadoEm: "desc" } });
     if (aberto?.status === "PENDENTE" && Date.now() - aberto.criadoEm.getTime() < RESERVA_VENCE_MS) return new EnvioBloqueado("envio_em_andamento", "Já há uma mensagem saindo para este negócio.");
     if (aberto && !manual) return new EnvioBloqueado("envio_incerto", "Um envio anterior ficou sem confirmação e pode ter saído. Confira no celular; se não saiu, envie pelo painel.");
   }
-  if (!manual && t.limiteDia && (await enviosDeHoje(c)) >= cfg.limiteDia) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
-  if (primeira && !manual && t.espacamento && cfg.proximoEnvioEm && new Date(cfg.proximoEnvioEm) > new Date()) {
+  if (!livre && (t.limiteDia || retomada) && (await enviosDeHoje(c)) >= cfg.limiteDia) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
+  if (primeira && !livre) {
+    const r = await configRegua(c);
+    const cabem = Math.max(1, Math.floor((cfg.limiteDia * r.novosPct) / 100));
+    if (r.ligada && (await enviosDeHoje(c, true)) >= cabem) return new EnvioBloqueado("limite_novos", `Já saíram ${cabem} contatos novos hoje. O resto do limite por dia fica para as retomadas da régua.`);
+  }
+  if (primeira && !livre && t.espacamento && cfg.proximoEnvioEm && new Date(cfg.proximoEnvioEm) > new Date()) {
     return new EnvioBloqueado("espacamento", "Espaçamento entre primeiras mensagens: aguarde.", { liberaEm: cfg.proximoEnvioEm });
   }
   return null;
@@ -101,16 +117,19 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
  * sem desfazer a transação: no SQLite a conexão é uma só, e desfazer levaria
  * junto o que outra parte do sistema gravou no mesmo instante.
  */
-async function reservar(negocioId: string, manual: boolean): Promise<EnvioBloqueado | { id: string; primeira: boolean }> {
+async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean; lidas: string[] }> {
   return db.$transaction(
     async (tx) => {
       await trancarEnvio(tx);
       const n = await carregar(negocioId, tx);
       if (!n) return new EnvioBloqueado("nao_encontrado", "Negócio não encontrado.");
       const primeira = n._count.eventos === 0;
-      const b = await travas(n, primeira, manual, tx);
+      const b = await travas(n, primeira, manual, tx, retomada);
       if (b) return b;
-      if (primeira && !manual) {
+      const andou = await conferir?.(tx);
+      if (andou) return new EnvioBloqueado("conversa_andou", andou);
+      const resposta = !retomada && (await esperaResposta(negocioId, tx));
+      if (primeira && !manual && !resposta) {
         const { lerExtras } = await import("@/lib/travas");
         if ((await lerExtras(tx)).espacamento) {
           const c = await configConversa(tx);
@@ -119,8 +138,9 @@ async function reservar(negocioId: string, manual: boolean): Promise<EnvioBloque
           await salvarConversa({ proximoEnvioEm: new Date(Date.now() + (min + Math.random() * (max - min)) * 1000).toISOString() }, tx);
         }
       }
-      const e = await tx.envio.create({ data: { negocioId, automatico: !manual, primeira }, select: { id: true } });
-      return { id: e.id, primeira };
+      const e = await tx.envio.create({ data: { negocioId, automatico: !manual, primeira, resposta }, select: { id: true } });
+      const lidas = await tx.evento.findMany({ where: { negocioId, ...DE_GENTE }, orderBy: { criadoEm: "desc" }, take: 100, select: { id: true } });
+      return { id: e.id, primeira, lidas: lidas.map((x) => x.id) };
     },
     { maxWait: 15_000, timeout: 15_000 },
   );
@@ -152,6 +172,10 @@ export type OpcoesEnvio = {
   tokens?: number | null;
   /** Áudio gravado no navegador (já em ogg/opus): vai como nota de voz, sem gerar voz. */
   audioPronto?: { audio: Buffer; mime: string; ptt?: boolean; transcricao?: string | null } | null;
+  /** Retomada da régua: conta no limite por dia mesmo se a pessoa escreveu por último ("ok"). */
+  retomada?: boolean;
+  /** Última conferência, já com a vaga trancada. Devolve por que não enviar, ou null. */
+  conferir?: (c: Prisma.TransactionClient) => Promise<string | null>;
 };
 
 export async function enviarMensagem(negocioId: string, texto: string, autor: Autor, opcoes: OpcoesEnvio = {}) {
@@ -160,7 +184,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
   const n = await carregar(negocioId);
   if (!n) throw new EnvioBloqueado("nao_encontrado", "Negócio não encontrado.");
   // Recusa cedo, sem gastar voz nem consulta. Quem vale é a conferência de reservar().
-  const b = await travas(n, n._count.eventos === 0, manual);
+  const b = await travas(n, n._count.eventos === 0, manual, db, opcoes.retomada);
   if (b) throw b;
 
   if (!opcoes.ignorarListaNegra) {
@@ -176,7 +200,12 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
 
   let destino = n.whatsappJid;
   if (!destino) {
-    destino = await cliente.verificar(n.whatsapp!);
+    try {
+      destino = await cliente.verificar(n.whatsapp!);
+    } catch (e) {
+      // Consulta que falhou não diz nada sobre o número: a ficha fica como está.
+      throw new EnvioBloqueado("consulta_falhou", `Não deu para conferir se o número tem WhatsApp. Tente daqui a pouco. (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`);
+    }
     if (!destino) {
       await db.negocio.update({ where: { id: n.id }, data: { semWhatsapp: true } });
       throw new EnvioBloqueado("sem_whatsapp", "Este número não tem WhatsApp.");
@@ -196,7 +225,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     }
   }
 
-  const vaga = await reservar(n.id, manual);
+  const vaga = await reservar(n.id, manual, opcoes.retomada, opcoes.conferir);
   if (vaga instanceof EnvioBloqueado) throw vaga;
   const { primeira } = vaga;
 
@@ -217,6 +246,9 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
   }
   const evento = await db.$transaction(async (tx) => {
     await tx.envio.update({ where: { id: vaga.id }, data: { status: "ENVIADO" } });
+    // O que a pessoa escreveu enquanto a mensagem saía ("digitando…") ainda não foi respondido: fica depois da nossa.
+    const nova = manual ? null : await tx.evento.findFirst({ where: { negocioId: n.id, ...DE_GENTE, id: { notIn: vaga.lidas }, criadoEm: { gte: new Date(r.em.getTime() - 10 * 60_000) } }, orderBy: { criadoEm: "asc" }, select: { criadoEm: true } });
+    const em = nova && nova.criadoEm <= r.em ? new Date(nova.criadoEm.getTime() - 1) : r.em;
     const e = await registrarEvento(
       {
         negocioId: n.id,
@@ -225,7 +257,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
         texto: fala ? "[áudio]" : texto,
         externoId: r.id,
         porAgente: !manual,
-        criadoEm: r.em,
+        criadoEm: em,
         porIa: opcoes.porIa,
         tokens: opcoes.tokens ?? null,
         ...(fala ? { midia: "audio", midiaArquivo: fala.arquivo, transcricao: opcoes.audioPronto ? (opcoes.audioPronto.transcricao ?? null) : texto } : {}),
@@ -343,7 +375,10 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
   const evento = await db.$transaction(async (tx) => {
-    const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quando, ...midia }, tx);
+    // Chegou aqui depois de a IA ou a régua falar (áudio sendo transcrito): não foi respondida, então fica por último.
+    const robo = automatica ? null : await tx.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, agente: true } });
+    const quandoFica = robo && robo.agente !== "VOCE" && robo.criadoEm >= quando ? new Date(robo.criadoEm.getTime() + 1) : quando;
+    const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quandoFica, ...midia }, tx);
     await tx.negocio.update({
       where: { id: n.id },
       data: { ...jid, ...(automatica ? { respostaAutomatica: true } : { retomarEm: null }), ...(pedido ? { conversaPausada: true } : {}) },

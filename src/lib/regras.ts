@@ -3,7 +3,10 @@
  * boas-vindas) e pedido explícito (parar / falar com uma pessoa).
  */
 
-const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+/** Fuso dos horários de envio, do "hoje" dos limites e das datas na tela. */
+export const FUSO = process.env.TZ_NEGOCIO || "America/Cuiaba";
+
+export const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 /**
  * Aviso de recesso ou férias coletivas: longo, com as datas e o tom de comunicado. Pede as três
@@ -49,7 +52,8 @@ export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean
 /** Quantas vezes a IA tenta passar do robô antes de desistir (conta desde a última resposta de gente). */
 export const TENTATIVAS_ROBO = 3;
 
-type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string };
+/** regua: saiu pela régua de comunicação, então não é alguém assumindo a conversa. */
+type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string; regua?: boolean };
 
 /**
  * A conversa com o robô ainda tem saída? `falas` vem da mais nova para a mais antiga.
@@ -63,7 +67,7 @@ export function podeContornar(falas: Fala[], retomada = false): boolean {
   const trecho = desdeGente < 0 ? falas : falas.slice(0, desdeGente);
   if (trecho.filter((f) => f.nossa && f.porIa).length >= TENTATIVAS_ROBO) return false;
   if (retomada) return true;
-  const assumiu = falas.findIndex((f) => f.nossa && !f.porIa);
+  const assumiu = falas.findIndex((f) => f.nossa && !f.porIa && !f.regua);
   if (assumiu >= 0 && falas.slice(assumiu + 1).some((f) => !f.nossa)) return false;
   const ultima = falas.find((f) => !f.nossa);
   const nossa = falas.findIndex((f) => f.nossa);
@@ -115,9 +119,33 @@ export function pedidoExplicito(corpo: string): "humano" | "parar" | "duvida" | 
   return null;
 }
 
-/** Meia-noite de hoje no fuso escolhido (padrão: São Paulo). */
-export function inicioDoDia(agora = new Date(), fuso = process.env.TZ_NEGOCIO || "America/Sao_Paulo"): Date {
+/** Meia-noite de hoje no fuso escolhido (padrão: Cuiabá). */
+export function inicioDoDia(agora = new Date(), fuso = FUSO): Date {
   const dia = new Intl.DateTimeFormat("en-CA", { timeZone: fuso }).format(agora);
   const off = new Intl.DateTimeFormat("en-US", { timeZone: fuso, timeZoneName: "longOffset" }).formatToParts(agora).find((p) => p.type === "timeZoneName")?.value.replace("GMT", "") || "+00:00";
   return new Date(`${dia}T00:00:00${off === "" ? "+00:00" : off}`);
+}
+
+/** Feriados nacionais ("AAAA-MM-DD"): os fixos e a Sexta-feira Santa. */
+export function feriadoNacional(dia: string): boolean {
+  if (["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"].includes(dia.slice(5))) return true;
+  // Páscoa pelo cálculo gregoriano (Meeus); a Sexta-feira Santa é dois dias antes.
+  const a = Number(dia.slice(0, 4));
+  const [b, c, d] = [a % 19, Math.floor(a / 100), a % 100];
+  const h = (19 * b + c - Math.floor(c / 4) - Math.floor((c - Math.floor((c + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (c % 4) + 2 * Math.floor(d / 4) - h - (d % 4)) % 7;
+  const m = Math.floor((b + 11 * h + 22 * l) / 451);
+  const pascoa = Date.UTC(a, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+  return new Date(pascoa - 2 * 86_400_000).toISOString().slice(0, 10) === dia;
+}
+
+export type Horario = { ligado: boolean; inicio: string; fim: string; dias: number[] };
+
+/** Agora está dentro do horário de envio? Feriado nacional conta como fechado. */
+export function dentroDoHorario(h: Horario, agora = new Date(), fuso = FUSO) {
+  if (!h.ligado) return true;
+  const dia = new Intl.DateTimeFormat("en-CA", { timeZone: fuso }).format(agora);
+  if (!h.dias.includes(new Date(`${dia}T12:00:00Z`).getUTCDay()) || feriadoNacional(dia)) return false;
+  const hm = new Intl.DateTimeFormat("en-GB", { timeZone: fuso, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(agora);
+  return h.inicio <= h.fim ? hm >= h.inicio && hm < h.fim : hm >= h.inicio || hm < h.fim;
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FUSO } from "@/lib/regras";
 import type { ReactNode } from "react";
 
 import { Icone, type NomeIcone } from "@/components/icones";
@@ -121,12 +122,12 @@ export function quando(d: Date | string | null | undefined) {
   if (s < 3600) return `há ${Math.floor(s / 60)} min`;
   if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
   if (s < 86400 * 7) return `há ${Math.floor(s / 86400)} d`;
-  return data.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+  return data.toLocaleDateString("pt-BR", { day: "2-digit", month: "short", timeZone: FUSO });
 }
 
 export function dataHora(d: Date | string | null | undefined) {
   if (!d) return "—";
-  return new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: FUSO });
 }
 
 /** Iniciais num quadrado colorido pelo nome (sempre a mesma cor para o mesmo negócio). */

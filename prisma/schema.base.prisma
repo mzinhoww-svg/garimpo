@@ -80,6 +80,8 @@ model Negocio {
   eventos            Evento[]
   previas            Previa[]
   cobrancas          Cobranca[]
+  regua              Regua?
+  toques             Toque[]
 
   @@index([etapa])
   @@index([whatsapp])
@@ -412,6 +414,8 @@ model Envio {
   /// Conta no limite por dia (agente ou IA, não uma pessoa no painel).
   automatico Boolean
   primeira   Boolean
+  /// Resposta a quem escreveu por último: não gasta o limite por dia.
+  resposta   Boolean  @default(false)
   /// PENDENTE | ENVIADO | FALHOU (não saiu) | INCERTO (pode ter saído)
   status     String   @default("PENDENTE")
   erro       String?
@@ -436,4 +440,67 @@ model Aviso {
 
   @@index([negocioId, criadoEm])
   @@index([status, criadoEm])
+}
+
+/// Régua de comunicação: o que não dá para deduzir da conversa. A sequência, o
+/// passo e a data saem sempre dos eventos (src/lib/regua-regras.ts).
+model Regua {
+  id           String    @id @default(cuid())
+  negocioId    String    @unique
+  negocio      Negocio   @relation(fields: [negocioId], references: [id], onDelete: Cascade)
+  /// ATIVA | REVISAO (texto pronto, espera o dono) | APROVADA (sai na vez dela) | PAUSADA
+  estado       String    @default("ATIVA")
+  motivo       String?
+  /// O dono devolveu a conversa: o que ele escreveu antes disso não segura mais a régua.
+  devolvidaEm  DateTime?
+  /// Não tenta antes disso (uma falha que passa sozinha).
+  adiadaAte    DateTime?
+  /// Texto em revisão e o passo a que ele pertence ("SEQUENCIA/passo/ciclo").
+  chave        String?
+  mensagemId   String?
+  texto        String?
+  atualizadoEm DateTime  @updatedAt
+
+  @@index([estado])
+}
+
+/// Modelo de texto da régua. Editar cria outra edição: o que já foi enviado não muda.
+model MensagemRegua {
+  id        String   @id @default(cuid())
+  sequencia String
+  passo     Int
+  /// A | B
+  versao    String
+  edicao    Int      @default(1)
+  texto     String
+  ativa     Boolean  @default(true)
+  criadoEm  DateTime @default(now())
+  toques    Toque[]
+
+  @@unique([sequencia, passo, versao, edicao])
+}
+
+/// Cada mensagem da régua. É criada antes do envio: a chave única impede repetir o passo.
+model Toque {
+  id         String         @id @default(cuid())
+  negocioId  String
+  negocio    Negocio        @relation(fields: [negocioId], references: [id], onDelete: Cascade)
+  sequencia  String
+  passo      Int
+  /// Última resposta de gente antes deste toque (ISO), ou "0": cada resposta abre um ciclo novo.
+  ciclo      String
+  mensagemId String?
+  mensagem   MensagemRegua? @relation(fields: [mensagemId], references: [id], onDelete: SetNull)
+  versao     String?
+  ramo       String
+  /// Hora local do envio (0 a 23).
+  hora       Int
+  /// PENDENTE | ENVIADO | INCERTO (pode ter saído) | PULADO
+  status     String         @default("PENDENTE")
+  eventoId   String?
+  criadoEm   DateTime       @default(now())
+
+  @@unique([negocioId, sequencia, passo, ciclo])
+  @@index([status, criadoEm])
+  @@index([mensagemId])
 }
