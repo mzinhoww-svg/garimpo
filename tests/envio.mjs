@@ -444,6 +444,38 @@ try {
     assert.equal((await naFila(n)).estado, "VOCE");
     desligar();
   });
+  await prova("resposta que chega com a mensagem já saindo fica sem resposta nossa, e a régua para", async () => {
+    const n = await parado();
+    regua();
+    assert.ok(await ate(() => db.prepare("select 1 from Envio where negocioId=? and status='PENDENTE'").get(n.id)), "não começou");
+    await chega(n.whatsapp, "quanto custa?");
+    assert.ok(await ate(() => toques(n)[0]?.status === "ENVIADO"), "não enviou");
+    assert.equal((await naFila(n)).estado, "VOCE");
+    desligar();
+  });
+  await prova("app que caiu no meio do envio: o que saiu vale, o que não saiu volta, a dúvida pausa", async () => {
+    const [saiuJa, naoSaiu, duvida] = [await parado(), await parado(), await parado()];
+    regua({ proximoToqueEm: new Date(Date.now() + DIA).toISOString() });
+    const env2 = (n, s) => db.prepare("insert into Envio(id,negocioId,automatico,primeira,resposta,status,criadoEm) values(?,?,1,0,0,?,?)").run(`q${n.id}`, n.id, s, noBanco(9 * 60_000));
+    env2(saiuJa, "ENVIADO"); env2(duvida, "PENDENTE");
+    for (const n of [saiuJa, naoSaiu, duvida]) db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,ramo,hora,status,criadoEm) values(?,?,'SEM_RESPOSTA',1,'0','outros',10,'PENDENTE',?)").run(`t${n.id}`, n.id, noBanco(10 * 60_000));
+    assert.ok(await ate(() => toques(duvida)[0].status === "INCERTO" && toques(saiuJa)[0].status === "ENVIADO" && !toques(naoSaiu).length), "não acertou");
+    await dorme(300);
+    assert.equal((await naFila(duvida)).estado, "PAUSADA");
+    desligar();
+    for (const n of [saiuJa, naoSaiu, duvida]) await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
+  await prova("limite por dia vale para a régua mesmo com a trava desligada", async () => {
+    const n = await parado();
+    await api("PUT", "/travas", { id: "limiteDia", valor: 1 });
+    await api("PUT", "/travas", { id: "limiteDia", ligado: false });
+    regua();
+    await dorme(3000);
+    assert.equal(para(n).length, 1);
+    desligar();
+    await api("PUT", "/travas", { id: "limiteDia", ligado: true, valor: 500 });
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
   await prova("revisão: nada sai sem o sim, e o texto aprovado é o que sai", async () => {
     const n = await parado();
     const antes = avisos().length;
@@ -457,6 +489,17 @@ try {
     assert.ok(await ate(() => para(n).length === 2), "não saiu depois do sim");
     assert.equal(para(n)[1], "Texto aprovado");
     desligar();
+  });
+  await prova("texto aprovado que não saiu agora continua aprovado", async () => {
+    const n = await parado();
+    regua({ revisar: 500 });
+    const linha = () => db.prepare("select * from Regua where negocioId=?").get(n.id);
+    assert.ok(await ate(() => linha()?.estado === "REVISAO"));
+    db.prepare("update Regua set estado='APROVADA', texto='Editado', adiadaAte=? where negocioId=?").run(noBanco(-3_600_000), n.id);
+    await dorme(2500);
+    assert.deepEqual([linha().estado, linha().texto], ["APROVADA", "Editado"]);
+    desligar();
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
   });
   await prova("viu a prévia passa na frente; sem prévia, para e explica", async () => {
     const [comum, viu] = [await parado(), await parado()];
@@ -495,6 +538,9 @@ try {
     db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,ramo,hora,status,criadoEm) values('fim',?,'SEM_RESPOSTA',2,'0','outros',10,'ENVIADO',?)").run(n.id, noBanco(8 * DIA));
     regua();
     assert.ok(await ate(async () => (await ficha(n)).etapa === "DESCARTADO"), "não descartou");
+    db.prepare("update Negocio set etapa='CONTATADO' where id=?").run(n.id);
+    await dorme(2500);
+    assert.equal((await ficha(n)).etapa, "CONTATADO", "descartou de novo");
     assert.equal(para(n).length, 1);
     desligar();
   });

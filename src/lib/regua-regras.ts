@@ -19,6 +19,8 @@ export const ehSequencia = (v: unknown): v is Sequencia => typeof v === "string"
 const FOLGA_DIAS = 2;
 /** Passou disso, o passo perdeu a hora: segue para o próximo. */
 const ATRASO_MS = 3 * 86_400_000;
+/** Passou disso no último passo: só volta se o dono devolver. */
+const PARADA_MS = 7 * 86_400_000;
 /** Sem resposta depois do encerramento. */
 const DESCARTE_DIAS = 7;
 
@@ -108,11 +110,12 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   if (f.pausada) return { estado: "PAUSADA", motivo: f.motivoPausa || "Pausada por você." };
   const primeira = f.falas.find((x) => x.nossa);
   if (!primeira) return { estado: "FORA", motivo: "Ainda não recebeu a abertura." };
-  if (f.retomarEm) return { estado: "ESPERA", motivo: `Volta marcada para ${f.retomarEm.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` };
+  // Data que passou há mais de um dia ficou esquecida (a IA foi desligada, por exemplo): não segura mais.
+  if (f.retomarEm && agora.getTime() - f.retomarEm.getTime() < 86_400_000) return { estado: "ESPERA", motivo: `Volta marcada para ${f.retomarEm.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` };
 
-  const depoisDaDevolucao = (x: FalaRegua) => !f.devolvidaEm || x.em > f.devolvidaEm;
+  const depois = (em: Date) => !f.devolvidaEm || em > f.devolvidaEm;
   const respondeuAntes = (x: FalaRegua) => f.falas.some((y) => !y.nossa && y.em < x.em);
-  if (f.falas.some((x) => depoisDaDevolucao(x) && (x.quem === "VOCE" || (x.quem === "AGENTE" && respondeuAntes(x))))) return { estado: "VOCE", motivo: "Você ou outro agente assumiu esta conversa." };
+  if (f.falas.some((x) => depois(x.em) && (x.quem === "VOCE" || (x.quem === "AGENTE" && respondeuAntes(x))))) return { estado: "VOCE", motivo: "Você ou outro agente assumiu esta conversa." };
 
   const gente = f.falas.findLast((x) => !x.nossa && !x.automatica);
   const nossa = f.falas.findLast((x) => x.nossa)!;
@@ -120,28 +123,36 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   const confirmou = !!gente && gente.em > nossa.em && soConfirmou(gente.texto);
   if (gente && gente.em > nossa.em && !confirmou) return { estado: "VOCE", motivo: "A pessoa escreveu por último: falta a nossa resposta." };
 
-  const ciclo = gente ? gente.em.toISOString() : "0";
+  // Um "ok" não abre ciclo: senão cada "ok" recomeçaria a sequência.
+  const assunto = f.falas.findLast((x) => !x.nossa && !x.automatica && !soConfirmou(x.texto));
+  const ciclo = assunto ? assunto.em.toISOString() : gente ? "ok" : "0";
+  const encerrou = f.toques.filter((t) => t.passo === SEQUENCIAS[t.sequencia as Sequencia]?.dias.length && depois(t.em)).sort((a, b) => b.em.getTime() - a.em.getTime())[0];
+  if (encerrou && gente && gente.em > encerrou.em && !(assunto && assunto.em > encerrou.em)) return { estado: "FIM", motivo: "Só confirmou a despedida." };
   const visita = f.visitas.filter((v) => v > primeira.em).sort((a, b) => a.getTime() - b.getTime())[0];
   const sequencia: Sequencia = gente ? "SUMIU" : visita ? "VIU_PREVIA" : "SEM_RESPOSTA";
   const base = confirmou ? gente.em : sequencia === "VIU_PREVIA" ? visita : foraDaRegua.em;
   if (sequencia === "SEM_RESPOSTA" && f.temSite) return { estado: "FIM", motivo: "O negócio já tem site próprio." };
 
+  if (sequencia === "VIU_PREVIA" && encerrou?.sequencia === "SEM_RESPOSTA") return { estado: "VOCE", motivo: "Abriu a prévia depois da despedida. Vale você chamar, ou devolver para a régua." };
+
   const { dias } = SEQUENCIAS[sequencia];
   const feitos = f.toques.filter((t) => t.sequencia === sequencia && t.ciclo === ciclo);
   let passo = Math.max(0, ...feitos.map((t) => t.passo)) + 1;
+  // Já recebeu uma retomada antes de abrir a prévia: um passo a menos, para não passar de três mensagens sem resposta.
+  if (sequencia === "VIU_PREVIA" && passo === 2 && f.toques.some((t) => t.sequencia === "SEM_RESPOSTA")) passo = 3;
   if (passo > dias.length) {
     if (sequencia !== "SEM_RESPOSTA") return { estado: "FIM", motivo: "Sequência completa, sem resposta." };
+    if (!encerrou) return { estado: "FIM", motivo: "Sequência completa. Devolvida por você: não é descartada sozinha." };
     const fim = Math.max(...feitos.map((t) => t.em.getTime())) + DESCARTE_DIAS * 86_400_000;
     return fim <= agora.getTime() ? { estado: "DESCARTAR", motivo: "Não respondeu a nenhuma mensagem." } : { estado: "FIM", motivo: "Sequência completa. Aguardando resposta até o descarte." };
   }
   // Pelos dias da sequência e nunca colado na nossa última mensagem.
-  const quandoSai = (p: number) => {
-    const a = vaga(base, dias[p - 1], f.ramo, h, f.id);
-    const b = vaga(nossa.em, FOLGA_DIAS, f.ramo, h, f.id);
-    return a > b ? a : b;
-  };
+  const minimos = [vaga(nossa.em, FOLGA_DIAS, f.ramo, h, f.id), ...[f.devolvidaEm, f.retomarEm].flatMap((x) => (x ? [vaga(x, 1, f.ramo, h, f.id)] : []))];
+  const quandoSai = (p: number) => new Date(Math.max(vaga(base, dias[p - 1], f.ramo, h, f.id).getTime(), ...minimos.map((m) => m.getTime())));
   while (passo < dias.length && agora.getTime() - quandoSai(passo).getTime() > ATRASO_MS) passo++;
   let quando = quandoSai(passo);
+  // Conversa antiga (de antes de ligar a régua, por exemplo) não recebe uma despedida do nada.
+  if (agora.getTime() - quando.getTime() > PARADA_MS) return { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
   if (f.adiadaAte && f.adiadaAte > quando) quando = f.adiadaAte;
   return { estado: "AGENDADA", sequencia, passo, ciclo, quando, motivo: `${SEQUENCIAS[sequencia].nome}: ${SEQUENCIAS[sequencia].passos[passo - 1].toLowerCase()}` };
 }

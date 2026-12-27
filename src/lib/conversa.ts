@@ -72,6 +72,8 @@ const carregar = (id: string, c: Cliente = db) =>
   });
 type Alvo = NonNullable<Awaited<ReturnType<typeof carregar>>>;
 
+const DE_GENTE = { tipo: "RESPOSTA_RECEBIDA", automatica: false };
+
 /** Quem falou por último foi uma pessoa do outro lado? Então o próximo envio é uma resposta. */
 async function esperaResposta(negocioId: string, c: Cliente) {
   const u = await c.evento.findFirst({ where: { negocioId, OR: [{ tipo: "MENSAGEM_ENVIADA" }, { tipo: "RESPOSTA_RECEBIDA", automatica: false }] }, orderBy: { criadoEm: "desc" }, select: { tipo: true } });
@@ -97,11 +99,11 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
     if (aberto?.status === "PENDENTE" && Date.now() - aberto.criadoEm.getTime() < RESERVA_VENCE_MS) return new EnvioBloqueado("envio_em_andamento", "Já há uma mensagem saindo para este negócio.");
     if (aberto && !manual) return new EnvioBloqueado("envio_incerto", "Um envio anterior ficou sem confirmação e pode ter saído. Confira no celular; se não saiu, envie pelo painel.");
   }
-  if (!livre && t.limiteDia && (await enviosDeHoje(c)) >= cfg.limiteDia) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
+  if (!livre && (t.limiteDia || retomada) && (await enviosDeHoje(c)) >= cfg.limiteDia) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
   if (primeira && !livre) {
     const r = await configRegua(c);
     const cabem = Math.max(1, Math.floor((cfg.limiteDia * r.novosPct) / 100));
-    if (r.ligada && t.limiteDia && (await enviosDeHoje(c, true)) >= cabem) return new EnvioBloqueado("limite_novos", `Já saíram ${cabem} contatos novos hoje. O resto do limite por dia fica para as retomadas da régua.`);
+    if (r.ligada && (await enviosDeHoje(c, true)) >= cabem) return new EnvioBloqueado("limite_novos", `Já saíram ${cabem} contatos novos hoje. O resto do limite por dia fica para as retomadas da régua.`);
   }
   if (primeira && !livre && t.espacamento && cfg.proximoEnvioEm && new Date(cfg.proximoEnvioEm) > new Date()) {
     return new EnvioBloqueado("espacamento", "Espaçamento entre primeiras mensagens: aguarde.", { liberaEm: cfg.proximoEnvioEm });
@@ -115,7 +117,7 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
  * sem desfazer a transação: no SQLite a conexão é uma só, e desfazer levaria
  * junto o que outra parte do sistema gravou no mesmo instante.
  */
-async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean }> {
+async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean; lidas: string[] }> {
   return db.$transaction(
     async (tx) => {
       await trancarEnvio(tx);
@@ -137,7 +139,8 @@ async function reservar(negocioId: string, manual: boolean, retomada = false, co
         }
       }
       const e = await tx.envio.create({ data: { negocioId, automatico: !manual, primeira, resposta }, select: { id: true } });
-      return { id: e.id, primeira };
+      const lidas = await tx.evento.findMany({ where: { negocioId, ...DE_GENTE }, orderBy: { criadoEm: "desc" }, take: 100, select: { id: true } });
+      return { id: e.id, primeira, lidas: lidas.map((x) => x.id) };
     },
     { maxWait: 15_000, timeout: 15_000 },
   );
@@ -243,6 +246,9 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
   }
   const evento = await db.$transaction(async (tx) => {
     await tx.envio.update({ where: { id: vaga.id }, data: { status: "ENVIADO" } });
+    // O que a pessoa escreveu enquanto a mensagem saía ("digitando…") ainda não foi respondido: fica depois da nossa.
+    const nova = manual ? null : await tx.evento.findFirst({ where: { negocioId: n.id, ...DE_GENTE, id: { notIn: vaga.lidas }, criadoEm: { gte: new Date(r.em.getTime() - 10 * 60_000) } }, orderBy: { criadoEm: "asc" }, select: { criadoEm: true } });
+    const em = nova && nova.criadoEm <= r.em ? new Date(nova.criadoEm.getTime() - 1) : r.em;
     const e = await registrarEvento(
       {
         negocioId: n.id,
@@ -251,7 +257,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
         texto: fala ? "[áudio]" : texto,
         externoId: r.id,
         porAgente: !manual,
-        criadoEm: r.em,
+        criadoEm: em,
         porIa: opcoes.porIa,
         tokens: opcoes.tokens ?? null,
         ...(fala ? { midia: "audio", midiaArquivo: fala.arquivo, transcricao: opcoes.audioPronto ? (opcoes.audioPronto.transcricao ?? null) : texto } : {}),
@@ -369,7 +375,10 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
   const evento = await db.$transaction(async (tx) => {
-    const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quando, ...midia }, tx);
+    // Chegou aqui depois de a IA ou a régua falar (áudio sendo transcrito): não foi respondida, então fica por último.
+    const robo = automatica ? null : await tx.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, agente: true } });
+    const quandoFica = robo && robo.agente !== "VOCE" && robo.criadoEm >= quando ? new Date(robo.criadoEm.getTime() + 1) : quando;
+    const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quandoFica, ...midia }, tx);
     await tx.negocio.update({
       where: { id: n.id },
       data: { ...jid, ...(automatica ? { respostaAutomatica: true } : { retomarEm: null }), ...(pedido ? { conversaPausada: true } : {}) },

@@ -44,9 +44,9 @@ export async function pular(id: string) {
   revalidatePath("/regua");
 }
 
-export async function aprovar(id: string, _: Resultado, f: FormData): Promise<Resultado> {
+export async function aprovar(id: string, chave: string, _: Resultado, f: FormData): Promise<Resultado> {
   await exigirUsuario();
-  const problema = await aprovarTexto(id, String(f.get("texto") ?? ""));
+  const problema = await aprovarTexto(id, chave, String(f.get("texto") ?? ""));
   if (problema) return { ok: false, mensagem: problema };
   revalidatePath("/regua");
   return { ok: true, mensagem: "Aprovada. Sai na vez dela." };

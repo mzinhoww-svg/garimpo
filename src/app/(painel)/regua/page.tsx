@@ -74,7 +74,7 @@ export default async function PaginaRegua() {
             {revisao.map((i) => (
               <li key={i.negocio.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
                 <div className="flex"><Nome i={i} /></div>
-                <Form acao={aprovar.bind(null, i.negocio.id)}>
+                <Form acao={aprovar.bind(null, i.negocio.id, i.negocio.regua!.chave!)}>
                   <textarea name="texto" rows={4} aria-label={`Mensagem para ${i.negocio.nome}`} className="campo text-[14px]" defaultValue={i.negocio.regua!.texto ?? ""} />
                   <Enviar className="btn btn-acao btn-sm mt-2">Aprovar</Enviar>
                 </Form>

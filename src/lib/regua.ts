@@ -168,7 +168,8 @@ async function escrever(n: Linha, sequencia: Sequencia, passo: number): Promise<
       "último assunto": m.texto.includes("[último assunto]") ? await ultimoAssunto(n) : null,
     };
     const texto = preencherTexto(m.texto, valores);
-    if (texto) return { texto, mensagemId: m.id, versao: m.versao };
+    // Vale também para o assunto preenchido.
+    if (texto && (previa || !/\bexemplo\b/i.test(texto))) return { texto, mensagemId: m.id, versao: m.versao };
   }
   return null;
 }
@@ -176,6 +177,11 @@ async function escrever(n: Linha, sequencia: Sequencia, passo: number): Promise<
 // ------------------------------------------------------------------ ações do dono
 
 const mudar = (negocioId: string, data: Omit<Prisma.ReguaUncheckedCreateInput, "negocioId">) => db.regua.upsert({ where: { negocioId }, update: data, create: { negocioId, ...data } });
+/** O mesmo, sem desfazer uma pausa feita enquanto a IA escrevia ou a mensagem saía. */
+async function mudarSeNaoPausada(negocioId: string, data: Prisma.ReguaUncheckedUpdateManyInput) {
+  await db.regua.upsert({ where: { negocioId }, update: {}, create: { negocioId } });
+  return (await db.regua.updateMany({ where: { negocioId, estado: { not: "PAUSADA" } }, data })).count > 0;
+}
 const SEM_TEXTO = { chave: null, texto: null, mensagemId: null };
 
 export const pausarNegocio = (id: string, motivo = "Pausada por você.") => mudar(id, { estado: "PAUSADA", motivo, ...SEM_TEXTO });
@@ -196,13 +202,13 @@ export async function pularPasso(id: string): Promise<boolean> {
 }
 
 /** Aprova o texto em revisão, editado ou não. Ele sai na vez dele, pelas mesmas travas. */
-export async function aprovarTexto(id: string, bruto: string): Promise<string | null> {
+export async function aprovarTexto(id: string, chave: string, bruto: string): Promise<string | null> {
   const texto = bruto.trim();
   if (!texto || texto.length > 1000) return "Escreva um texto de até 1.000 letras.";
   if (/\[[^\]]*\]/.test(texto)) return "Ainda há uma lacuna entre colchetes no texto.";
   const lista = await checarTexto(texto);
   if (!lista.ok) return `Tem termo da lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}.`;
-  const r = await db.regua.updateMany({ where: { negocioId: id, estado: "REVISAO" }, data: { estado: "APROVADA", texto } });
+  const r = await db.regua.updateMany({ where: { negocioId: id, estado: "REVISAO", chave }, data: { estado: "APROVADA", texto } });
   return r.count ? null : "Esta mensagem não espera mais revisão. Recarregue a página.";
 }
 
@@ -212,8 +218,11 @@ export async function ligarRegua(ligada: boolean) {
   if (!ligada) return salvarRegua({ ligada: false });
   await textosDaRegua();
   if (!(await lerExtras()).horario.ligado) await salvarTrava("horario", { ligado: true, inicio: "09:00", fim: "18:00", dias: [1, 2, 3, 4, 5] });
-  if (!c.ligadaEm) await salvarConversa({ limiteDia: c.ritmo[0] });
-  await salvarRegua({ ligada: true, ligadaEm: c.ligadaEm ?? new Date().toISOString(), degrau: Math.max(1, c.degrau), parada: null, ...(c.parada ? { contarDesde: new Date().toISOString() } : {}) });
+  if (!c.ligadaEm) await salvarConversa({ limiteDia: Math.min(c.ritmo[0], (await configConversa()).limiteDia) });
+  // Tempo desligada não conta: volta ao começo da semana em que parou.
+  const degrau = Math.max(1, c.degrau);
+  const ligadaEm = c.ligada && c.ligadaEm ? c.ligadaEm : new Date(Date.now() - (degrau - 1) * 7 * DIA).toISOString();
+  await salvarRegua({ ligada: true, ligadaEm, degrau, parada: null, ...(c.parada ? { contarDesde: new Date().toISOString() } : {}) });
 }
 
 // ------------------------------------------------------------------ relógio
@@ -247,24 +256,26 @@ export async function andarRegua(): Promise<void> {
   const c = await configRegua();
   if (!c.ligada) return;
   await subirRitmo(c);
+  await conferirInterrompidos();
   const semana = await paradasDaSemana(c);
   if (passouDoLimiteDeParadas(semana.contatados, semana.pediram)) return parar(`${semana.pediram} de ${semana.contatados} contatos dos últimos 7 dias pediram para parar. Reveja os textos antes de ligar de novo.`);
   const agora = new Date();
-  const [{ horario, limiteDia: temLimite }, conversa] = await Promise.all([lerExtras(), configConversa()]);
+  const [{ horario }, conversa] = await Promise.all([lerExtras(), configConversa()]);
   if (conversa.pausado || !janelaAberta(horario, agora)) return;
   if (c.proximoToqueEm && new Date(c.proximoToqueEm) > agora) return;
 
   const fila = await filaDaRegua();
-  for (const { negocio: n, plano } of fila) if (plano.estado === "DESCARTAR") await moverEtapa(n.id, "DESCARTADO", AUTOR, { motivo: "nao_respondeu" });
+  for (const { negocio: n, plano } of fila) if (plano.estado === "DESCARTAR") await descartar(n.id);
   const vencidos = fila.filter((i): i is ItemRegua & { plano: Extract<Plano, { estado: "AGENDADA" }> } => i.plano.estado === "AGENDADA" && i.plano.quando <= agora);
 
   // Texto em revisão que não serve mais (a conversa andou): volta para a fila.
-  const vale = new Map(vencidos.map((i) => [i.negocio.id, chaveDe(i.plano)]));
+  const vale = new Map(fila.flatMap((i) => (i.plano.estado === "AGENDADA" ? [[i.negocio.id, chaveDe(i.plano)] as const] : [])));
   for (const { negocio: n } of fila) if ((n.regua?.estado === "REVISAO" || n.regua?.estado === "APROVADA") && vale.get(n.id) !== n.regua.chave) {
     await db.regua.updateMany({ where: { negocioId: n.id, chave: n.regua.chave }, data: { estado: "ATIVA", ...SEM_TEXTO } });
     n.regua = { ...n.regua, estado: "ATIVA", ...SEM_TEXTO };
   }
-  const livres = temLimite ? conversa.limiteDia - (await enviosDeHoje()) : Infinity;
+  // O limite vale para a régua mesmo com a trava desligada.
+  const livres = conversa.limiteDia - (await enviosDeHoje());
   if (!vencidos.length || livres <= 0) return;
 
   const revisados = await db.toque.count({ where: { status: { in: ["ENVIADO", "INCERTO", "PENDENTE"] } } });
@@ -279,6 +290,19 @@ export async function andarRegua(): Promise<void> {
   if (!daVez || (await situacaoWhatsapp()).estado !== "conectado") return;
   if (!(await pegarAVez(c))) return;
   await enviarToque(daVez.negocio, daVez.plano, horario);
+}
+
+/** Confere de novo com a fila trancada: a pessoa pode ter respondido agora há pouco. */
+async function descartar(id: string) {
+  await db.$transaction(async (tx) => {
+    await trancarEnvio(tx);
+    const [i] = await lerItens({ id }, tx);
+    if (i?.plano.estado !== "DESCARTAR") return;
+    await moverEtapa(id, "DESCARTADO", AUTOR, { motivo: "nao_respondeu" }, tx);
+    // Se o dono trouxer o negócio de volta, a régua espera ele devolver em vez de descartar outra vez.
+    const pausa = { estado: "PAUSADA", motivo: "Foi descartada por falta de resposta.", ...SEM_TEXTO };
+    await tx.regua.upsert({ where: { negocioId: id }, update: pausa, create: { negocioId: id, ...pausa } });
+  });
 }
 
 /** Marca o próximo horário antes de enviar: com dois relógios ao mesmo tempo, só um segue. */
@@ -299,9 +323,40 @@ type Agendada = Extract<Plano, { estado: "AGENDADA" }>;
 async function porEmRevisao(n: Linha, p: Agendada) {
   const t = await escrever(n, p.sequencia, p.passo);
   if (!t) return void (await pausarNegocio(n.id, FALTA));
-  await mudar(n.id, { estado: "REVISAO", motivo: null, chave: chaveDe(p), texto: t.texto, mensagemId: t.mensagemId });
+  if (!(await mudarSeNaoPausada(n.id, { estado: "REVISAO", motivo: null, chave: chaveDe(p), texto: t.texto, mensagemId: t.mensagemId }))) return;
   const base = ((await configGeral()).appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
   await avisarSistema("regua_revisao", ["*Garimpo: há mensagens da régua para você aprovar*", "Os primeiros envios só saem com o seu sim.", base && `Abrir a régua: ${base}/regua`].filter(Boolean).join("\n\n"), 20 * 3_600_000);
+}
+
+type ToqueAberto = { id: string; negocioId: string; criadoEm: Date };
+
+/** O que houve com o envio deste toque, pela vaga que ele ocupou. */
+async function situacaoDoToque(t: ToqueAberto): Promise<"saiu" | "incerto" | "nao_saiu"> {
+  const e = await db.envio.findFirst({ where: { negocioId: t.negocioId, automatico: true, primeira: false, resposta: false, status: { not: "FALHOU" }, criadoEm: { gte: t.criadoEm } }, orderBy: { criadoEm: "asc" }, select: { status: true } });
+  return !e ? "nao_saiu" : e.status === "ENVIADO" ? "saiu" : "incerto";
+}
+
+const marcarEnviado = async (t: ToqueAberto, eventoId?: string) => {
+  await db.toque.update({ where: { id: t.id }, data: { status: "ENVIADO", eventoId } });
+  await mudarSeNaoPausada(t.negocioId, { estado: "ATIVA", motivo: null, adiadaAte: null, ...SEM_TEXTO });
+};
+const marcarIncerto = async (t: ToqueAberto) => {
+  await db.toque.update({ where: { id: t.id }, data: { status: "INCERTO" } });
+  await pausarNegocio(t.negocioId, "Envio sem confirmação: confira no celular e devolva para a régua.");
+};
+
+/** Toque que ficou no meio (o app reiniciou durante o envio): nem se perde, nem se repete. */
+async function conferirInterrompidos() {
+  const abertos = await db.toque.findMany({ where: { status: "PENDENTE", criadoEm: { lt: new Date(Date.now() - 5 * 60_000) } }, select: { id: true, negocioId: true, criadoEm: true } });
+  for (const t of abertos) {
+    const s = await situacaoDoToque(t);
+    if (s === "saiu") await marcarEnviado(t);
+    else if (s === "nao_saiu") await db.toque.delete({ where: { id: t.id } });
+    else {
+      await marcarIncerto(t);
+      await avisarDono(t.negocioId, "conferir_envio", "O sistema reiniciou enquanto uma mensagem saía. Confira no celular se ela foi antes de mandar de novo.");
+    }
+  }
 }
 
 /** Passam com o tempo e valem para todos: a fila espera, sem culpar este negócio. */
@@ -320,8 +375,9 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
     });
   if (!toque) return;
   const chave = chaveDe(p);
+  let eventoId: string;
   try {
-    const r = await enviarMensagem(n.id, t.texto, AUTOR, {
+    ({ eventoId } = await enviarMensagem(n.id, t.texto, AUTOR, {
       retomada: true,
       conferir: async (tx) => {
         if (!(await configRegua(tx)).ligada) return "A régua foi desligada.";
@@ -329,17 +385,13 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
         if (agora?.plano.estado !== "AGENDADA" || chaveDe(agora.plano) !== chave || !janelaAberta(horario, new Date())) return "A conversa andou antes do envio.";
         return null;
       },
-    });
-    await db.toque.update({ where: { id: toque.id }, data: { status: "ENVIADO", eventoId: r.eventoId } });
-    await mudar(n.id, { estado: "ATIVA", motivo: null, adiadaAte: null, ...SEM_TEXTO });
+    }));
   } catch (e) {
     const motivo = e instanceof EnvioBloqueado ? e.motivo : null;
-    // Vaga ainda aberta: a mensagem pode ter saído e a gravação é que falhou.
-    const aberto = await db.envio.findFirst({ where: { negocioId: n.id, status: { in: ["PENDENTE", "INCERTO"] }, criadoEm: { gte: toque.criadoEm } }, select: { id: true } });
-    if (motivo === "envio_incerto" || aberto) {
-      await db.toque.update({ where: { id: toque.id }, data: { status: "INCERTO" } });
-      return void (await pausarNegocio(n.id, "Envio sem confirmação: confira no celular e devolva para a régua."));
-    }
+    // A mensagem pode ter saído e a gravação é que falhou.
+    const s = motivo === "envio_incerto" ? "incerto" : await situacaoDoToque(toque);
+    if (s === "saiu") return marcarEnviado(toque);
+    if (s === "incerto") return marcarIncerto(toque);
     // Não saiu: o passo continua por fazer.
     await db.toque.delete({ where: { id: toque.id } });
     if (motivo && DE_TODOS.includes(motivo)) return;
@@ -349,6 +401,8 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
       if (motivo === "lista_negra") await avisarDono(n.id, "regua_revisao", `A régua não enviou: ${(e as Error).message}`);
       return;
     }
-    await mudar(n.id, { adiadaAte: new Date(Date.now() + 3_600_000), motivo: `Tenta de novo em 1 hora: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` });
+    return void (await mudar(n.id, { adiadaAte: new Date(Date.now() + 3_600_000), motivo: `Tenta de novo em 1 hora: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` }));
   }
+  // Fora do try: se esta gravação falhar, conferirInterrompidos acerta depois, sem repetir a mensagem.
+  await marcarEnviado(toque, eventoId);
 }

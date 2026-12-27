@@ -53,6 +53,14 @@ const casos = [
   ["terminou: espera 7 dias", { toques: [toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "FIM", "2027-01-15T12:00"],
   ["terminou há 7 dias: descarta", { toques: [toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "DESCARTAR", "2027-01-19T12:00"],
   ["viu e terminou: não descarta sozinho", { visitas: [d("2027-01-05T10:00")], toques: [toque("VIU_PREVIA", 3, "2027-01-15T10:00")] }, "FIM", "2027-02-15T12:00"],
+  ["viu depois da despedida: não recomeça sozinha", { visitas: [d("2027-01-13T10:00")], toques: [toque("SEM_RESPOSTA", 1, "2027-01-07T10:00"), toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "VOCE", "2027-01-15T12:00"],
+  ["viu depois da 1ª retomada: um passo a menos", { falas: [nossa("2027-01-04T10:00"), nossa("2027-01-11T10:00", "REGUA")], visitas: [d("2027-01-08T10:00")], toques: [toque("SEM_RESPOSTA", 1, "2027-01-07T10:00"), toque("VIU_PREVIA", 1, "2027-01-11T10:00")] }, "VIU_PREVIA 3 2027-01-18", "2027-01-11T12:00"],
+  ["beleza à despedida: acabou", { etapa: "RESPONDEU", falas: [nossa("2027-01-04T10:00"), nossa("2027-01-12T10:00", "REGUA"), dela("2027-01-12T11:00", "beleza")], toques: [toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "FIM", "2027-01-15T12:00"],
+  ["ok no meio não recomeça a sequência", { etapa: "RESPONDEU", falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T11:00"), nossa("2027-01-04T11:05", "IA"), nossa("2027-01-06T11:05", "REGUA"), dela("2027-01-06T12:00", "ok")], toques: [toque("SUMIU", 1, "2027-01-06T11:05", d("2027-01-04T11:00").toISOString())] }, "SUMIU 2 2027-01-11", "2027-01-06T13:00"],
+  ["parada há 60 dias: sem despedida do nada", {}, "VOCE", "2027-03-05T12:00"],
+  ["parada há 60 dias e devolvida: recomeça no dia seguinte", { devolvidaEm: d("2027-03-04T12:00") }, "SEM_RESPOSTA 1 2027-03-05", "2027-03-04T13:00"],
+  ["volta marcada que passou e foi esquecida não segura", { retomarEm: d("2027-01-12T10:00") }, "SEM_RESPOSTA 1 2027-01-13", "2027-01-13T12:00"],
+  ["descartada, trazida de volta e devolvida: não descarta de novo", { devolvidaEm: d("2027-01-20T10:00"), toques: [toque("SEM_RESPOSTA", 2, "2027-01-12T10:00")] }, "FIM", "2027-02-15T12:00"],
 ];
 for (const [nome, x, esperado, agora] of casos) test(nome, () => assert.equal(resumo(plano(x, agora)), esperado));
 
