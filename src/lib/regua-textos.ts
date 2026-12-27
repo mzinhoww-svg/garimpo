@@ -1,9 +1,10 @@
 import "server-only";
 
-import { chanceDeSerMelhor, partes, placarDe, resultadosDe, saemDoAr, type Placar, type Resultado } from "@/lib/aprendizado-regras";
-import { avisarSistema } from "@/lib/avisos";
+import { mesmoPublico, partes, placarDe, resultadosDe, saemDoAr, type Placar, type Resultado } from "@/lib/aprendizado-regras";
+import type { Prisma } from "@/generated/prisma/client";
+import { avisarSistema, porTras } from "@/lib/avisos";
 import { NOTA_PARAR } from "@/lib/bloqueios";
-import { configGeral } from "@/lib/config";
+import { configGeral, trancarEnvio } from "@/lib/config";
 import { db } from "@/lib/db";
 import { chamarIa, iaLigada } from "@/lib/ia/modelo";
 import { checarTexto } from "@/lib/lista-negra";
@@ -38,7 +39,7 @@ export async function enviosComResultado(filtro: { sequencia?: string; passo?: n
   // Todos os toques destes negócios: o seguinte fecha o prazo do anterior.
   const [toques, eventos, visitas, ofertas, pagas] = await Promise.all([
     db.toque.findMany({ where: { negocioId, status: "ENVIADO" } }),
-    db.evento.findMany({ where: { negocioId, OR: [{ tipo: "MENSAGEM_ENVIADA" }, { tipo: "RESPOSTA_RECEBIDA", automatica: false }, { tipo: "NOTA", texto: { startsWith: NOTA_PARAR } }] }, select: { id: true, negocioId: true, tipo: true, criadoEm: true } }),
+    db.evento.findMany({ where: { negocioId, OR: [{ tipo: "MENSAGEM_ENVIADA" }, { tipo: "RESPOSTA_RECEBIDA", automatica: false }, { tipo: "NOTA", texto: { startsWith: NOTA_PARAR } }] }, select: { id: true, negocioId: true, tipo: true, agente: true, criadoEm: true } }),
     db.eventoPrevia.findMany({ where: { AND: [VIU, { previa: { negocioId } }] }, select: { criadoEm: true, previa: { select: { negocioId: true } } } }),
     // A oferta que a própria régua fez não é resultado dela.
     db.oferta.findMany({ where: { negocioId, origem: { not: "REGUA" } }, select: { negocioId: true, criadoEm: true } }),
@@ -55,7 +56,7 @@ export async function enviosComResultado(filtro: { sequencia?: string; passo?: n
     const datas = (tipo: string) => es.filter((e) => e.tipo === tipo).map((e) => e.criadoEm);
     const rs = resultadosDe(
       ts.map((t) => ({ id: t.id, em: t.criadoEm, eventoId: t.eventoId })),
-      { respostas: datas("RESPOSTA_RECEBIDA"), paradas: datas("NOTA"), nossas: es.filter((e) => e.tipo === "MENSAGEM_ENVIADA").map((e) => ({ id: e.id, em: e.criadoEm })), visitas: (vi.get(id) ?? []).map((v) => v.criadoEm), propostas: (of.get(id) ?? []).map((o) => o.criadoEm), vendas: (pa.get(id) ?? []).map((p) => p.pagaEm!) },
+      { respostas: datas("RESPOSTA_RECEBIDA"), paradas: datas("NOTA"), nossas: es.filter((e) => e.tipo === "MENSAGEM_ENVIADA" && e.agente !== "REGUA").map((e) => ({ id: e.id, em: e.criadoEm })), visitas: (vi.get(id) ?? []).map((v) => v.criadoEm), propostas: (of.get(id) ?? []).map((o) => o.criadoEm), vendas: (pa.get(id) ?? []).map((p) => p.pagaEm!) },
       agora,
     );
     return ts
@@ -80,7 +81,7 @@ export async function emOrdem(sequencia: Sequencia, passo: number, ramo: Ramo) {
   const [a, b, ...mais] = (await textosDaRegua()).filter((t) => t.sequencia === sequencia && t.passo === passo).sort((x, y) => x.versao.localeCompare(y.versao));
   if (!a || !b) return [a, b, ...mais].filter((t) => !!t);
   const placar = await placares({ sequencia, passo });
-  const p = partes(placar(a.id), placar(b.id));
+  const p = mesmoPublico(a.texto, b.texto) ? partes(placar(a.id), placar(b.id)) : null;
   if (p) return Math.random() < p[0] ? [a, b] : [b, a];
   // Ainda não dá para comparar: revezam dentro do ramo, contando desde que as duas estão no ar.
   const desde = new Date(Math.max(a.criadoEm.getTime(), b.criadoEm.getTime()));
@@ -110,7 +111,6 @@ export async function revisarPasso(sequencia: Sequencia, passo: number): Promise
     saiu = true;
     // O que já tinha o sim do dono só cai se o texto incomodou.
     await db.regua.updateMany({ where: { mensagemId: v.id, estado: { in: situacao === "SUSPENSA" ? ["REVISAO", "APROVADA"] : ["REVISAO"] } }, data: { estado: "ATIVA", chave: null, texto: null, mensagemId: null } });
-    const proposta = (await pedirVersao(sequencia, passo, v.versao as Versao)) === null;
     const sobrou = (await db.mensagemRegua.count({ where: { sequencia, passo, ativa: true } })) > 0;
     const base = ((await configGeral()).appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
     await avisarSistema(
@@ -119,11 +119,16 @@ export async function revisarPasso(sequencia: Sequencia, passo: number): Promise
         "*Garimpo: um texto da régua saiu do ar*",
         `${nomeDoPasso(sequencia, passo)}, versão ${v.versao}. ${motivo}`,
         sobrou ? "A outra versão continua saindo." : "Este passo fica parado até você aprovar um texto novo.",
-        proposta ? "A IA escreveu outra versão. Ela só entra com o seu sim." : "Escreva outra versão quando puder.",
+        (await iaLigada()) ? "A IA vai sugerir outra versão na página Régua. Ela só entra com o seu sim." : "Escreva outra versão quando puder.",
         base && `Ver os textos: ${base}/regua#textos`,
       ].filter(Boolean).join("\n\n"),
       0,
     );
+    // Por trás: a IA pode demorar, e o relógio cuida de mais gente.
+    porTras(async () => {
+      const falha = await pedirVersao(sequencia, passo, v.versao as Versao);
+      if (falha) console.error("[regua] sugestão:", falha);
+    });
   }
   return saiu;
 }
@@ -142,52 +147,69 @@ async function conferir(sequencia: string, passo: number, texto: string): Promis
 }
 
 /** O que esperava revisão com um texto que mudou é escrito de novo. */
-const devolverRevisoes = (mensagemId: string) => db.regua.updateMany({ where: { mensagemId, estado: { in: ["REVISAO", "APROVADA"] } }, data: { estado: "ATIVA", chave: null, texto: null, mensagemId: null } });
+const devolverRevisoes = (mensagemId: string, c: Tx) => c.regua.updateMany({ where: { mensagemId, estado: { in: ["REVISAO", "APROVADA"] } }, data: { estado: "ATIVA", chave: null, texto: null, mensagemId: null } });
+const proximaEdicao = async (l: Onde, c: Tx) => ((await c.mensagemRegua.aggregate({ where: l, _max: { edicao: true } }))._max.edicao ?? 0) + 1;
+const temAtiva = async (l: Onde, c: Tx | typeof db = db) => (await c.mensagemRegua.count({ where: { ...l, ativa: true } })) > 0;
+const recusarPendentes = (l: Onde, c: Tx, menos?: string) => c.mensagemRegua.updateMany({ where: { ...l, situacao: "SUGERIDA", ...(menos ? { id: { not: menos } } : {}) }, data: { situacao: "RECUSADA" } });
+
+type Tx = Prisma.TransactionClient;
+type Onde = { sequencia: string; passo: number; versao: string };
+/** Muda os textos com a fila trancada: duas janelas ao mesmo tempo não deixam dois no ar. */
+const trancado = <T,>(f: (tx: Tx) => Promise<T>) => db.$transaction(async (tx) => { await trancarEnvio(tx); return f(tx); });
+const MUDOU = "Este texto já mudou ou saiu do ar. Recarregue a página.";
+const OCUPADO = "Já há um texto no ar nesta versão. Recarregue a página.";
+const RESPONDIDA = "Esta sugestão não espera mais resposta. Recarregue a página.";
 
 /** Salva como edição nova: a contagem dela começa do zero. Devolve o que está errado, ou null. */
 export async function salvarTexto(id: string, bruto: string): Promise<string | null> {
   const texto = bruto.trim();
   const m = await db.mensagemRegua.findUnique({ where: { id } });
   if (!m) return "Este texto não existe mais.";
-  if (!m.ativa) return "Este texto já mudou ou saiu do ar. Recarregue a página.";
+  if (!m.ativa) return MUDOU;
   if (m.texto === texto) return null;
   const problema = await conferir(m.sequencia, m.passo, texto);
   if (problema) return problema;
-  await db.$transaction([
-    db.mensagemRegua.update({ where: { id }, data: { ativa: false, situacao: "EDITADA", saiuEm: new Date() } }),
-    db.mensagemRegua.create({ data: { sequencia: m.sequencia, passo: m.passo, versao: m.versao, edicao: await proximaEdicao(m.sequencia, m.passo, m.versao), texto } }),
-    devolverRevisoes(id),
-  ]);
-  return null;
+  const l = { sequencia: m.sequencia, passo: m.passo, versao: m.versao };
+  return trancado(async (tx) => {
+    const r = await tx.mensagemRegua.updateMany({ where: { id, ativa: true }, data: { ativa: false, situacao: "EDITADA", saiuEm: new Date() } });
+    if (!r.count) return MUDOU;
+    await recusarPendentes(l, tx);
+    await tx.mensagemRegua.create({ data: { ...l, edicao: await proximaEdicao(l, tx), texto } });
+    await devolverRevisoes(id, tx);
+    return null;
+  });
 }
-
-const proximaEdicao = async (sequencia: string, passo: number, versao: string) => ((await db.mensagemRegua.aggregate({ where: { sequencia, passo, versao }, _max: { edicao: true } }))._max.edicao ?? 0) + 1;
-const temAtiva = async (sequencia: string, passo: number, versao: string) => (await db.mensagemRegua.count({ where: { sequencia, passo, versao, ativa: true } })) > 0;
 
 /** Põe no ar um texto do dono no lugar vago. */
 export async function escreverVersao(sequencia: string, passo: number, versao: Versao, bruto: string): Promise<string | null> {
   const texto = bruto.trim();
   const problema = await conferir(sequencia, passo, texto);
   if (problema) return problema;
-  if (await temAtiva(sequencia, passo, versao)) return "Já há um texto no ar nesta versão. Recarregue a página.";
-  await db.$transaction([
-    db.mensagemRegua.updateMany({ where: { sequencia, passo, versao, situacao: "SUGERIDA" }, data: { situacao: "RECUSADA" } }),
-    db.mensagemRegua.create({ data: { sequencia, passo, versao, edicao: await proximaEdicao(sequencia, passo, versao), texto } }),
-  ]);
-  return null;
+  const l = { sequencia, passo, versao };
+  return trancado(async (tx) => {
+    if (await temAtiva(l, tx)) return OCUPADO;
+    await recusarPendentes(l, tx);
+    await tx.mensagemRegua.create({ data: { ...l, edicao: await proximaEdicao(l, tx), texto } });
+    return null;
+  });
 }
 
 /** O sim do dono à versão da IA, com ou sem mudanças. Só aqui ela entra no ar. */
 export async function aprovarSugestao(id: string, bruto: string): Promise<string | null> {
   const texto = bruto.trim();
   const m = await db.mensagemRegua.findUnique({ where: { id } });
-  if (m?.situacao !== "SUGERIDA") return "Esta sugestão não espera mais resposta. Recarregue a página.";
+  if (m?.situacao !== "SUGERIDA") return RESPONDIDA;
   const problema = await conferir(m.sequencia, m.passo, texto);
   if (problema) return problema;
-  if (await temAtiva(m.sequencia, m.passo, m.versao)) return "Já há um texto no ar nesta versão. Recarregue a página.";
-  // criadoEm marca quando entrou no ar: é de onde o revezamento conta.
-  await db.mensagemRegua.updateMany({ where: { id, situacao: "SUGERIDA" }, data: { ativa: true, situacao: "ATIVA", texto, criadoEm: new Date() } });
-  return null;
+  const l = { sequencia: m.sequencia, passo: m.passo, versao: m.versao };
+  return trancado(async (tx) => {
+    if (await temAtiva(l, tx)) return OCUPADO;
+    // criadoEm marca quando entrou no ar: é de onde o revezamento conta.
+    const r = await tx.mensagemRegua.updateMany({ where: { id, situacao: "SUGERIDA" }, data: { ativa: true, situacao: "ATIVA", texto, criadoEm: new Date() } });
+    if (!r.count) return RESPONDIDA;
+    await recusarPendentes(l, tx, id);
+    return null;
+  });
 }
 
 export const recusarSugestao = (id: string) => db.mensagemRegua.updateMany({ where: { id, situacao: "SUGERIDA" }, data: { situacao: "RECUSADA" } });
@@ -205,7 +227,8 @@ const AJUDA_LACUNAS: Record<(typeof LACUNAS)[number], string> = {
 
 /** A IA escreve uma concorrente para o lugar vago. Fica como sugestão. Devolve o que deu errado, ou null. */
 export async function pedirVersao(sequencia: Sequencia, passo: number, versao: Versao): Promise<string | null> {
-  if (await temAtiva(sequencia, passo, versao)) return "Já há um texto no ar nesta versão.";
+  const l = { sequencia, passo, versao };
+  if (await temAtiva(l)) return OCUPADO;
   if (await db.mensagemRegua.count({ where: { sequencia, passo, versao, situacao: "SUGERIDA" } })) return null;
   if (!(await iaLigada())) return "Nenhuma IA ligada em Conexões. Você pode escrever o texto.";
   const antigos = await db.mensagemRegua.findMany({ where: { sequencia, passo }, orderBy: { criadoEm: "desc" }, take: 12 });
@@ -238,17 +261,18 @@ export async function pedirVersao(sequencia: Sequencia, passo: number, versao: V
     const seco = preencherTexto(texto, Object.fromEntries(LACUNAS.map((l) => [l, "x"])));
     falha =
       (await conferir(sequencia, passo, texto)) ??
+      (/[{}<>\n]/.test(texto) ? "Veio com marcação ou mais de uma linha." : null) ??
       (texto.length > 300 ? "Ficou longa demais." : null) ??
       (/R\$|\d\s*%|\breais\b|https?:|www\./i.test(texto) ? "Tem preço, porcentagem ou endereço escrito à mão." : null) ??
       (oferta && !texto.includes(LACUNA_DA_HORA) ? "Faltou [data e hora]." : null) ??
       (!seco || antigos.some((t) => igual(t.texto) === igual(texto)) ? "É igual a um texto que já existe." : null) ??
       "";
     if (falha) continue;
-    try {
-      await db.mensagemRegua.create({ data: { sequencia, passo, versao, edicao: await proximaEdicao(sequencia, passo, versao), texto, ativa: false, situacao: "SUGERIDA" } });
-    } catch (e) {
-      if ((e as { code?: string }).code !== "P2002") throw e; // Dois pedidos juntos: já há uma sugestão.
-    }
+    // Enquanto ela escrevia, o dono pode ter posto um texto ou outro pedido pode ter chegado antes.
+    await trancado(async (tx) => {
+      if ((await temAtiva(l, tx)) || (await tx.mensagemRegua.count({ where: { ...l, situacao: "SUGERIDA" } }))) return;
+      await tx.mensagemRegua.create({ data: { ...l, edicao: await proximaEdicao(l, tx), texto, ativa: false, situacao: "SUGERIDA" } });
+    });
     return null;
   }
   return `A IA não escreveu um texto que sirva: ${falha}`;
@@ -259,7 +283,7 @@ export async function pedirVersao(sequencia: Sequencia, passo: number, versao: V
 export type LugarDeTexto = { versao: Versao; noAr: { id: string; texto: string; placar: Placar } | null; sugestao: { id: string; texto: string } | null; /** O último que saiu do ar daqui. */ saiu: { texto: string; situacao: string; motivo: string | null; em: Date | null } | null };
 
 /** Cada passo com o que está no ar, o resultado e o que espera o dono. */
-export async function quadroDeTextos(): Promise<{ sequencia: Sequencia; passo: number; lugares: LugarDeTexto[]; chanceDeA: number | null }[]> {
+export async function quadroDeTextos(): Promise<{ sequencia: Sequencia; passo: number; lugares: LugarDeTexto[] }[]> {
   await textosDaRegua();
   const [todos, placar] = await Promise.all([db.mensagemRegua.findMany({ orderBy: { edicao: "desc" } }), placares()]);
   return (Object.keys(SEQUENCIAS) as Sequencia[]).flatMap((sequencia) =>
@@ -274,8 +298,7 @@ export async function quadroDeTextos(): Promise<{ sequencia: Sequencia; passo: n
           saiu: !ativo && saiu ? { texto: saiu.texto, situacao: saiu.situacao, motivo: saiu.motivo, em: saiu.saiuEm } : null,
         };
       });
-      const [a, b] = lugares;
-      return { sequencia, passo: k + 1, lugares, chanceDeA: a.noAr && b.noAr && partes(a.noAr.placar, b.noAr.placar) ? chanceDeSerMelhor(a.noAr.placar, b.noAr.placar) : null };
+      return { sequencia, passo: k + 1, lugares };
     }),
   );
 }

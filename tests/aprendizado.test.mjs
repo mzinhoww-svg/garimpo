@@ -16,6 +16,10 @@ test("resposta conta para o último envio, e só em até 7 dias", () => {
   assert.equal(resultadosDe([dois[1]], { ...nada, respostas: [d("2027-01-15T10:01")] }, AGORA)[0].resposta, false);
   assert.equal(resultadosDe([dois[1]], { ...nada, respostas: [d("2027-01-07T10:00")] }, AGORA)[0].resposta, false);
 });
+test("o prazo é igual para todos: receber o passo seguinte não fecha antes", () => {
+  const r = resultadosDe([envio("1", "2027-01-04T10:00"), envio("2", "2027-01-08T10:00")], nada, d("2027-01-09T10:00"));
+  assert.deepEqual(r.map((x) => x.fechado), [false, false]);
+});
 test("se alguém escreveu depois da régua, a resposta é àquela mensagem", () => {
   const a = { ...nada, respostas: [d("2027-01-06T10:00")], nossas: [{ id: "e1", em: d("2027-01-04T10:01") }, { id: "x", em: d("2027-01-05T10:00") }] };
   assert.equal(resultadosDe([envio("1", "2027-01-04T10:00")], a, AGORA)[0].resposta, false);
@@ -46,7 +50,7 @@ test("antes de 30 envios fechados as versões se revezam; depois, ninguém passa
 });
 
 test("sai do ar: perdeu com 60 envios, ou incomodou com 20", () => {
-  const v = (id, p) => ({ id, placar: p });
+  const v = (id, p, texto = "") => ({ id, placar: p, texto });
   const quem = (...vs) => saemDoAr(vs).map((s) => `${s.versao.id} ${s.situacao}`);
   assert.deepEqual(quem(v("A", placar(60, 3)), v("B", placar(60, 15))), ["A RETIRADA"]);
   assert.deepEqual(quem(v("A", placar(59, 0)), v("B", placar(60, 30))), []);
@@ -56,6 +60,7 @@ test("sai do ar: perdeu com 60 envios, ou incomodou com 20", () => {
   assert.deepEqual(quem(v("A", placar(19, 5, 3))), []);
   assert.deepEqual(quem(v("A", placar(20, 5, 2, 0))), ["A SUSPENSA"], "pedido para parar conta na hora");
   assert.deepEqual(quem(v("A", placar(60, 3)), v("B", placar(60, 15, 9))), ["B SUSPENSA"], "sobrou uma: ela fica");
+  assert.deepEqual(quem(v("A", placar(60, 3), "Atualizei: [link atualizado]"), v("B", placar(60, 15))), [], "públicos diferentes não se comparam");
 });
 
 test("simulação: 10% contra 20% favorece a segunda", () => {
@@ -65,13 +70,13 @@ test("simulação: 10% contra 20% favorece a segunda", () => {
   for (let rodada = 0; rodada < 200; rodada++) {
     const vs = [placar(0, 0), placar(0, 0)];
     for (let i = 0; i < 400; i++) {
-      if (i % 10 === 0 && saemDoAr(vs.map((p) => ({ placar: p }))).length) break;
+      if (i % 10 === 0 && saemDoAr(vs.map((p) => ({ placar: p, texto: "" }))).length) break;
       const p = partes(vs[0], vs[1]);
       const k = p ? (sorte() < p[0] ? 0 : 1) : vs[0].enviados <= vs[1].enviados ? 0 : 1;
       vs[k].enviados++; vs[k].maduros++;
       if (sorte() < [0.1, 0.2][k]) vs[k].respostas++;
     }
-    const [s] = saemDoAr(vs.map((p, k) => ({ k, placar: p })));
+    const [s] = saemDoAr(vs.map((p, k) => ({ k, placar: p, texto: "" })));
     if (vs[1].enviados > vs[0].enviados || s?.versao.k === 0) favorecidas++;
     if (s?.versao.k === 1) erradas++;
     envios = envios.map((e, k) => e + vs[k].enviados);

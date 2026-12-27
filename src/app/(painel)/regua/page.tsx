@@ -7,7 +7,7 @@ import { Aviso, Cabecalho, Caixa, Campo, dataHora, Vazio } from "@/components/ui
 import { configConversa, configPrecos, configRegua } from "@/lib/config";
 import { enviosDeHoje } from "@/lib/conversa";
 import { db } from "@/lib/db";
-import { tendencia, type Placar } from "@/lib/aprendizado-regras";
+import { mesmoPublico, tendencia, type Placar } from "@/lib/aprendizado-regras";
 import { filaDaRegua, paradasDaSemana, type ItemRegua } from "@/lib/regua";
 import { chaveDe, LACUNAS, SEQUENCIAS, type Sequencia } from "@/lib/regua-regras";
 import { quadroDeTextos, type LugarDeTexto } from "@/lib/regua-textos";
@@ -211,7 +211,7 @@ export default async function PaginaRegua() {
                 return (
                   <div key={t.passo} className="mt-5">
                     <h3 className="text-[14px]">{SEQUENCIAS[s].passos[t.passo - 1]}, dia {SEQUENCIAS[s].dias[t.passo - 1]}{s === "PIX" && t.passo === 2 ? ", ou 6 horas antes se o Pix vencer antes" : ""}</h3>
-                    {a.noAr && b.noAr && a.noAr.placar.enviados + b.noAr.placar.enviados > 0 && <p className="mt-1 text-[13px] text-tinta-3">{tendencia(a.noAr.placar, b.noAr.placar)}</p>}
+                    {a.noAr && b.noAr && a.noAr.placar.enviados + b.noAr.placar.enviados > 0 && <p className="mt-1 text-[13px] text-tinta-3">{mesmoPublico(a.noAr.texto, b.noAr.texto) ? tendencia(a.noAr.placar, b.noAr.placar) : "As duas versões vão para públicos diferentes (uma só serve a quem tem prévia nova): elas se revezam, sem comparação."}</p>}
                     <div className="mt-2 grid gap-4 md:grid-cols-2">
                       {t.lugares.map((l) => <Lugar key={l.versao} sequencia={s} passo={t.passo} l={l} />)}
                     </div>

@@ -849,6 +849,7 @@ try {
     assert.ok(await ate(() => ns.every((n) => para(n).length === 2)), "não enviou");
     assert.equal(db.prepare("select situacao from MensagemRegua where id=?").get(a.id).situacao, "SUSPENSA");
     for (const n of ns) assert.equal(toques(n)[0].versao, "B");
+    assert.ok(await ate(async () => (await lugar("SEM_RESPOSTA", 1, "A")).sugestao), "não sugeriu");
     const l = await lugar("SEM_RESPOSTA", 1, "A");
     assert.equal(l.noAr, null); assert.match(l.saiu.motivo, /2 de 20/); assert.equal(l.sugestao.texto, resposta);
     assert.ok(await ate(() => avisos().length === antes + 1), "não avisou"); assert.match(avisos().at(-1).texto, /saiu do ar[\s\S]*versão A[\s\S]*com o seu sim/);
@@ -870,6 +871,24 @@ try {
     assert.equal(db.prepare("select count(*) c from MensagemRegua where sequencia='SEM_RESPOSTA' and passo=1 and ativa=1").get().c, 0);
     desligar();
     await api("POST", `/regua/${preso.id}`, { acao: "pausar" });
+  });
+  await prova("sobrou uma versão que não serve a este negócio: espera, sem pausar", async () => {
+    resposta = { acao: "nada" };
+    jaSairam("SUMIU", 2, "B", 20, { paradas: 2 }); // A que fica precisa do link da prévia.
+    const n = await contatado();
+    await chega(n.whatsapp, "quero sim, como funciona?"); await dorme(300);
+    db.prepare("update Evento set automatica=0 where negocioId=?").run(n.id); // Resposta rápida demais parece robô.
+    db.prepare("insert into Evento(id,negocioId,agente,tipo,texto,porIa,criadoEm) values(?,?,'IA','MENSAGEM_ENVIADA','Funciona assim',1,?)").run(`ia${n.id}`, n.id, noBanco(-1000));
+    envelhecer(n, 7);
+    const ciclo = db.prepare("select criadoEm from Evento where negocioId=? and tipo='RESPOSTA_RECEBIDA'").get(n.id).criadoEm;
+    db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,ramo,hora,status,criadoEm) values(?,?,'SUMIU',1,?,'outros',10,'PULADO',?)").run(`t${n.id}`, n.id, new Date(ciclo).toISOString(), noBanco(5 * DIA));
+    assert.equal((await naFila(n)).passo, 2);
+    regua();
+    const estado = () => db.prepare("select estado, adiadaAte, motivo from Regua where negocioId=?").get(n.id);
+    assert.ok(await ate(() => estado()?.adiadaAte), `não esperou: ${JSON.stringify([await naFila(n), estado(), toques(n), para(n)])}`);
+    assert.equal(estado().estado, "ATIVA"); assert.match(estado().motivo, /texto novo/);
+    assert.equal((await naFila(n)).estado, "AGENDADA");
+    desligar();
   });
   await prova("60 envios de cada: a que perde sai do ar e a melhor segue", async () => {
     resposta = "Fica R$ 500 no Pix, topa?"; // Preço escrito à mão: a sugestão não serve.

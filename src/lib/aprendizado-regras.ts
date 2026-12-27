@@ -18,7 +18,7 @@ const CHANCE_DE_RETIRAR = 0.05;
 export type EnvioMedido = { id: string; em: Date; eventoId?: string | null };
 /** Tudo de um negócio só. nossas: as mensagens nossas, com o id do evento. */
 export type Acontecido = { respostas: Date[]; paradas: Date[]; visitas: Date[]; propostas: Date[]; vendas: Date[]; nossas: { id: string; em: Date }[] };
-export type Resultado = { id: string; /** Já não muda: passou a semana ou saiu outra mensagem da régua. */ fechado: boolean; resposta: boolean; visita: boolean; proposta: boolean; venda: boolean; parada: boolean };
+export type Resultado = { id: string; /** Passou a semana. Vale igual para todos: fechar antes quem ficou em silêncio (e recebeu outra mensagem) faria toda versão nova parecer pior. */ fechado: boolean; resposta: boolean; visita: boolean; proposta: boolean; venda: boolean; parada: boolean };
 
 /** Cada coisa conta para o último envio antes dela, e só se veio em até 7 dias. */
 export function resultadosDe(envios: EnvioMedido[], a: Acontecido, agora = new Date()): Resultado[] {
@@ -30,7 +30,7 @@ export function resultadosDe(envios: EnvioMedido[], a: Acontecido, agora = new D
     // Escrevemos de outro jeito antes de a pessoa responder: a resposta é àquela mensagem.
     const outra = Math.min(...a.nossas.filter((n) => !daRegua.has(n.id) && n.em > e.em).map((n) => n.em.getTime()));
     const parada = dentro(a.paradas);
-    return { id: e.id, fechado: fim <= agora.getTime(), parada, resposta: !parada && dentro(a.respostas, Math.min(fim, outra)), visita: dentro(a.visitas), proposta: dentro(a.propostas), venda: dentro(a.vendas) };
+    return { id: e.id, fechado: e.em.getTime() + JANELA_MS <= agora.getTime(), parada, resposta: !parada && dentro(a.respostas, Math.min(fim, outra)), visita: dentro(a.visitas), proposta: dentro(a.propostas), venda: dentro(a.vendas) };
   });
 }
 
@@ -70,12 +70,15 @@ export function partes(a: Taxa, b: Taxa): [number, number] | null {
   return [pa, 1 - pa];
 }
 
+/** Um texto que só serve a quem tem prévia nova vai para outro público: comparar as taxas seria injusto. */
+export const mesmoPublico = (a: string, b: string) => a.includes("[link atualizado]") === b.includes("[link atualizado]");
+
 /** Quais versões saem do ar agora, e por quê. Perder só vale com outra no lugar; incomodar vale sempre. */
-export function saemDoAr<T extends { placar: Placar }>(versoes: T[]): { versao: T; situacao: "SUSPENSA" | "RETIRADA" }[] {
+export function saemDoAr<T extends { placar: Placar; texto: string }>(versoes: T[]): { versao: T; situacao: "SUSPENSA" | "RETIRADA" }[] {
   const suspensas = versoes.filter((v) => passouDoLimiteDeParadas(v.placar.enviados, v.placar.paradas));
   const ficam = versoes.filter((v) => !suspensas.includes(v));
   const saem: { versao: T; situacao: "SUSPENSA" | "RETIRADA" }[] = suspensas.map((versao) => ({ versao, situacao: "SUSPENSA" }));
-  if (ficam.length === 2 && ficam.every((v) => v.placar.maduros >= MINIMO_PARA_RETIRAR)) {
+  if (ficam.length === 2 && mesmoPublico(ficam[0].texto, ficam[1].texto) && ficam.every((v) => v.placar.maduros >= MINIMO_PARA_RETIRAR)) {
     const p = chanceDeSerMelhor(ficam[0].placar, ficam[1].placar);
     if (p < CHANCE_DE_RETIRAR) saem.push({ versao: ficam[0], situacao: "RETIRADA" });
     else if (1 - p < CHANCE_DE_RETIRAR) saem.push({ versao: ficam[1], situacao: "RETIRADA" });

@@ -318,9 +318,16 @@ async function pegarAVez(c: ConfigRegua): Promise<boolean> {
 
 const FALTA = "Sem texto que sirva: gere a prévia deste negócio ou edite os textos do passo.";
 
+/** Nenhuma versão serve a este negócio. Se há uma fora do ar, a que vier pode servir: espera em vez de pausar. */
+async function semTexto(n: Linha, p: Agendada) {
+  const noAr = (await textosDaRegua()).filter((t) => t.sequencia === p.sequencia && t.passo === p.passo).length;
+  if (noAr >= 2) return void (await pausarNegocio(n.id, FALTA));
+  await mudarSeNaoPausada(n.id, { estado: "ATIVA", adiadaAte: new Date(Date.now() + 6 * 3_600_000), motivo: "Espera um texto novo neste passo.", ...SEM_TEXTO });
+}
+
 async function porEmRevisao(n: Linha, p: Agendada) {
   const t = await escrever(n, p);
-  if (!t) return void (await pausarNegocio(n.id, FALTA));
+  if (!t) return semTexto(n, p);
   if (!(await mudarSeNaoPausada(n.id, { estado: "REVISAO", motivo: null, chave: chaveDe(p), texto: t.texto, mensagemId: t.mensagemId }))) return;
   const base = ((await configGeral()).appUrl || process.env.APP_URL || "").replace(/\/+$/, "");
   await avisarSistema("regua_revisao", ["*Garimpo: há mensagens da régua para você aprovar*", "Os primeiros envios só saem com o seu sim.", base && `Abrir a régua: ${base}/regua`].filter(Boolean).join("\n\n"), 20 * 3_600_000);
@@ -365,7 +372,7 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
   if (p.sequencia === "PIX" && (await conferirPagamento(p.ciclo))) return;
   const aprovada = n.regua?.estado === "APROVADA" && n.regua.texto ? n.regua : null;
   const t = aprovada ? { texto: aprovada.texto!, mensagemId: aprovada.mensagemId, versao: aprovada.mensagemId ? ((await db.mensagemRegua.findUnique({ where: { id: aprovada.mensagemId }, select: { versao: true } }))?.versao ?? null) : null } : await escrever(n, p);
-  if (!t) return void (await pausarNegocio(n.id, FALTA));
+  if (!t) return semTexto(n, p);
   // A chave única (negócio, sequência, passo, ciclo) é o que impede o mesmo passo de sair duas vezes.
   const toque = await db.toque
     .create({ data: { negocioId: n.id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, mensagemId: t.mensagemId, versao: t.versao, ramo: ramoDe(n.categoria, n.nome), hora: horaLocal(new Date()) } })
