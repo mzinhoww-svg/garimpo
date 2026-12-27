@@ -178,6 +178,35 @@ export async function trancarEnvio(tx: Prisma.TransactionClient) {
   await gravar("trancaEnvio", new Date().toISOString(), tx);
 }
 
+/** Régua de comunicação (página Régua). Nasce desligada. */
+export type ConfigRegua = {
+  ligada: boolean;
+  /** Primeira vez que foi ligada: conta as semanas do ritmo. */
+  ligadaEm: string | null;
+  /** Quantas mensagens saem só depois de o dono aprovar uma a uma. */
+  revisar: number;
+  /** Limite por dia na 1ª, na 2ª e da 3ª semana em diante. */
+  ritmo: number[];
+  /** Quantos degraus do ritmo já foram aplicados ao limite por dia. */
+  degrau: number;
+  /** Parte do limite por dia que pode ser contato novo, em %. */
+  novosPct: number;
+  intervaloMinSeg: number;
+  intervaloMaxSeg: number;
+  proximoToqueEm: string | null;
+  /** Por que ela se desligou sozinha. */
+  parada: { motivo: string; em: string } | null;
+};
+export const REGUA_PADRAO: ConfigRegua = { ligada: false, ligadaEm: null, revisar: 20, ritmo: [20, 30, 40], degrau: 0, novosPct: 30, intervaloMinSeg: 180, intervaloMaxSeg: 480, proximoToqueEm: null, parada: null };
+export const configRegua = (c: Cliente = db) => lerJson("regua", REGUA_PADRAO, c);
+export async function salvarRegua(c: Partial<ConfigRegua>, tx?: Prisma.TransactionClient) {
+  if (tx) return gravar("regua", JSON.stringify({ ...(await configRegua(tx)), ...c }), tx);
+  await db.$transaction(async (t) => {
+    await trancarEnvio(t);
+    await salvarRegua(c, t);
+  });
+}
+
 /** Aviso no WhatsApp pessoal do dono quando alguém precisa dele. */
 export type ConfigAvisos = { ligado: boolean; numero: string };
 export const configAvisos = () => lerJson<ConfigAvisos>("avisos", { ligado: false, numero: "" });

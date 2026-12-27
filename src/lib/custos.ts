@@ -1,4 +1,5 @@
 import "server-only";
+import { FUSO } from "@/lib/regras";
 
 import { db } from "@/lib/db";
 import { inicioDoDia } from "@/lib/regras";
@@ -201,7 +202,7 @@ export async function resumoCustos(periodo: Periodo) {
   const usd = (m: number | null | undefined) => (m ?? 0) / 1_000_000;
 
   // Por dia (fuso do negócio)
-  const fuso = process.env.TZ_NEGOCIO || "America/Sao_Paulo";
+  const fuso = FUSO;
   const chaveDia = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: fuso }).format(d);
   const dias = new Map<string, { ia: number; audio: number; externo: number }>();
   for (let t = desde.getTime(); t <= Date.now(); t += 86_400_000) dias.set(chaveDia(new Date(t)), { ia: 0, audio: 0, externo: 0 });

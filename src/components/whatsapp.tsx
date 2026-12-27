@@ -1,4 +1,5 @@
 import { Bot, Check, CheckCheck, Mic, Sparkles } from "lucide-react";
+import { FUSO } from "@/lib/regras";
 import { Fragment, type ReactNode } from "react";
 
 import { BotaoTranscrever, PlayerAudio } from "@/components/whatsapp-cliente";
@@ -10,7 +11,6 @@ import { BotaoTranscrever, PlayerAudio } from "@/components/whatsapp-cliente";
  * automática ganha a etiqueta da Korely; o que a IA escreveu ganha a dela.
  */
 
-const FUSO = "America/Sao_Paulo";
 
 /** *negrito*, _itálico_, ~riscado~ e links, como o WhatsApp mostra. */
 export function TextoWhatsapp({ texto }: { texto: string }) {

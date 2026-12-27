@@ -11,9 +11,9 @@ import { configAvisos } from "@/lib/config";
 import { enviosDeHoje } from "@/lib/conversa";
 import { gastoDeHojeUsd, lerPrecos } from "@/lib/custos";
 import { db } from "@/lib/db";
-import { inicioDoDia } from "@/lib/regras";
+import { dentroDoHorario, inicioDoDia } from "@/lib/regras";
 import { numeroLegivel } from "@/lib/telefone";
-import { dentroDoHorario, lerTravas, type IdTrava } from "@/lib/travas";
+import { lerTravas, type IdTrava } from "@/lib/travas";
 
 export const metadata = { title: "Travas" };
 
@@ -89,7 +89,7 @@ export default async function PaginaTravas() {
             <textarea name="numeros" rows={3} className="campo num text-[14px]" defaultValue={t.modoTeste.numeros.join("\n")} />
           </Campo>
         </Cartao>
-        <Cartao id="limiteDia" ligado={t.limiteDia.ligado} icone="relogio" titulo="Limite por dia" texto="Quantas mensagens automáticas saem por dia, somando agentes e IA." agora={`${hoje} de ${t.limiteDia.valor} hoje.`}>
+        <Cartao id="limiteDia" ligado={t.limiteDia.ligado} icone="relogio" titulo="Limite por dia" texto="Contatos novos e retomadas por dia, somando agentes, régua e IA. Responder a quem escreveu não conta." agora={`${hoje} de ${t.limiteDia.valor} hoje.`}>
           <Campo rotulo="Mensagens por dia">
             <input name="valor" type="number" min={1} max={1000} defaultValue={t.limiteDia.valor} className="campo num" />
           </Campo>
@@ -109,7 +109,7 @@ export default async function PaginaTravas() {
           ligado={t.horario.ligado}
           icone="relogio"
           titulo="Horário de envio"
-          texto="Fora deste horário nada sai sozinho (a IA deixa rascunho). Horário de Brasília."
+          texto="Fora deste horário, e em feriado nacional, não sai contato novo nem retomada. Quem escreve continua recebendo resposta. Horário de Cuiabá."
           agora={t.horario.ligado ? `${noHorario ? "Agora: dentro do horário." : "Agora: fora do horário."} ${t.horario.inicio} às ${t.horario.fim}, ${t.horario.dias.map((d) => DIAS[d]).join(", ")}.` : "Desligado: envia a qualquer hora."}
         >
           <div className="grid grid-cols-2 gap-3">

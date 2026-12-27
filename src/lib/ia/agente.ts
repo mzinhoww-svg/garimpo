@@ -11,7 +11,7 @@ import { NOME_ETAPA, type Etapa } from "@/lib/etapas";
 import { chamarIa, ErroIa, iaLigada } from "@/lib/ia/modelo";
 import { checarTexto } from "@/lib/lista-negra";
 import { registrarEvento } from "@/lib/negocios";
-import { diaDeRetomar, inicioDoDia, podeContornar } from "@/lib/regras";
+import { diaDeRetomar, FUSO, inicioDoDia, podeContornar } from "@/lib/regras";
 import { vozLigada } from "@/lib/voz";
 import { lerAgente } from "@/lib/ia/config";
 
@@ -112,7 +112,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     // Chegou outra mensagem (ou alguém respondeu) durante a espera: a vez é de outro job.
     if (o.eventoId && ultima?.id !== o.eventoId) return { feito: "ignorado", mensagem: "A conversa andou durante a espera." };
     if (o.robo) {
-      const falas = n.eventos.filter((e) => e.tipo !== "NOTA").map((e) => ({ nossa: e.tipo === "MENSAGEM_ENVIADA", automatica: e.automatica, porIa: e.porIa, texto: e.texto }));
+      const falas = n.eventos.filter((e) => e.tipo !== "NOTA").map((e) => ({ nossa: e.tipo === "MENSAGEM_ENVIADA", automatica: e.automatica, porIa: e.porIa, regua: e.agente === "REGUA", texto: e.texto }));
       if (!podeContornar(falas, o.robo === "retomada")) {
         // Com a volta marcada, o robô repetir o aviso é esperado: é só aguardar o dia.
         if (o.robo === "aviso" && n.retomarEm) return { feito: "aguardar", mensagem: "Volta já marcada." };
@@ -191,7 +191,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       const em = o.robo && d.em ? diaDeRetomar(d.em) : null;
       if (em) {
         await db.negocio.update({ where: { id: negocioId }, data: { retomarEm: em } });
-        await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: `Resposta automática. A IA volta a falar em ${em.toLocaleDateString("pt-BR", { timeZone: process.env.TZ_NEGOCIO || "America/Sao_Paulo" })}.` });
+        await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: `Resposta automática. A IA volta a falar em ${em.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` });
       }
       if (!d.mensagem?.trim()) return { feito: "aguardar", mensagem: em ? "Volta marcada." : "A IA não achou uma data que sirva." };
     }
@@ -245,7 +245,7 @@ async function desistirDoRobo(negocioId: string, eventos: { tipo: string; texto:
 }
 
 function regrasDoRobo(robo: Robo) {
-  const hoje = new Intl.DateTimeFormat("pt-BR", { timeZone: process.env.TZ_NEGOCIO || "America/Sao_Paulo", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+  const hoje = new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
   return `
 
 AGORA QUEM RESPONDEU FOI UM ATENDIMENTO AUTOMÁTICO, NÃO UMA PESSOA (isto vale acima do resto)

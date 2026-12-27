@@ -329,11 +329,15 @@ function variantes(telefone: string): string[] {
 
 async function verificar(telefone: string): Promise<{ jid: string } | null> {
   if (!sock || estado !== "conectado") throw new HttpError(409, { motivo: "desconectado" });
+  let falhou = false;
   for (const v of variantes(telefone)) {
+    // Sem resposta (undefined) ou com erro, a consulta não disse nada sobre o número.
     const r = await sock.onWhatsApp(v).catch(() => undefined);
+    if (!r) falhou = true;
     const achado = r?.find((x) => x.exists);
     if (achado) return { jid: achado.jid };
   }
+  if (falhou) throw new HttpError(502, { motivo: "consulta_falhou" });
   return null;
 }
 

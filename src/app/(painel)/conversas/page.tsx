@@ -1,4 +1,5 @@
 import { ArrowLeft, Bot, CheckCheck, ExternalLink, Mic, Pause, Play, Sparkles, Trash2, UserPlus } from "lucide-react";
+import { FUSO } from "@/lib/regras";
 import Link from "next/link";
 
 import { apagarAvulsa, enviarNaAvulsa, salvarIa, virarNegocio } from "@/acoes/conversas";
@@ -357,7 +358,7 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
                           <span className="truncate text-[15.5px] font-medium">{x.nome}</span>
                           {x.avulsa && <span className="selo shrink-0 px-1.5 py-0 text-[10px]">fora da esteira</span>}
                         </span>
-                        <span className={`num shrink-0 text-[12px] ${novo ? "font-semibold text-[var(--wa-ok)]" : "text-tinta-3"}`}>{mesmoDia(x.em, new Date()) ? hora(x.em) : x.em.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })}</span>
+                        <span className={`num shrink-0 text-[12px] ${novo ? "font-semibold text-[var(--wa-ok)]" : "text-tinta-3"}`}>{mesmoDia(x.em, new Date()) ? hora(x.em) : x.em.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: FUSO })}</span>
                       </span>
                       <span className="mt-0.5 flex items-center gap-1.5">
                         {x.nossa && <CheckCheck className="h-4 w-4 shrink-0 text-[var(--wa-check)]" />}
@@ -391,7 +392,7 @@ export default async function Conversas({ searchParams }: { searchParams: Promis
                     <span className="num">{numeroLegivel(conversa.whatsapp)}</span>
                     <SeloEtapa etapa={conversa.etapa} nome={NOME_ETAPA[conversa.etapa as Etapa] ?? conversa.etapa} />
                     {conversa.respostaAutomatica && <span className="text-[var(--wa-auto)]">tem robô de atendimento</span>}
-                    {conversa.retomarEm && <span>IA volta a falar em {conversa.retomarEm.toLocaleDateString("pt-BR", { timeZone: process.env.TZ_NEGOCIO || "America/Sao_Paulo" })}</span>}
+                    {conversa.retomarEm && <span>IA volta a falar em {conversa.retomarEm.toLocaleDateString("pt-BR", { timeZone: FUSO })}</span>}
                   </p>
                 </div>
                 <form action={pausarConversa.bind(null, conversa.id, !conversa.conversaPausada)}>

@@ -1,4 +1,5 @@
 import { ArrowUpRight, MessagesSquare, MousePointerClick, Plus, Star } from "lucide-react";
+import { FUSO } from "@/lib/regras";
 import Link from "next/link";
 
 import { Icone } from "@/components/icones";
@@ -10,7 +11,7 @@ import { numerosDaSemana } from "@/lib/negocios";
 import { resumoPorPrevia } from "@/lib/rastreamento";
 
 function saudacao() {
-  const h = Number(new Intl.DateTimeFormat("pt-BR", { hour: "numeric", hour12: false, timeZone: process.env.TZ_NEGOCIO || "America/Sao_Paulo" }).format(new Date()));
+  const h = Number(new Intl.DateTimeFormat("pt-BR", { hour: "numeric", hour12: false, timeZone: FUSO }).format(new Date()));
   return h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite";
 }
 

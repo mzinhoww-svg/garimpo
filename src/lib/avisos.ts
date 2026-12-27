@@ -12,7 +12,7 @@ import { whatsapp } from "@/lib/whatsapp";
  * Não passa pelas travas de prospecção: é uma mensagem para o próprio dono.
  */
 
-export type CodigoAviso = "passou_para_voce" | "ia_parou" | "ia_desligada" | "aprovar" | "duvida" | "escreveu_de_novo" | "conferir_envio" | "teste";
+export type CodigoAviso = "passou_para_voce" | "ia_parou" | "ia_desligada" | "aprovar" | "duvida" | "escreveu_de_novo" | "conferir_envio" | "regua_revisao" | "regua_parou" | "teste";
 
 const REPETE_MS = 30 * 60_000;
 const VALIDADE_MS = 6 * 3_600_000;
@@ -35,6 +35,19 @@ export async function avisarDono(negocioId: string, codigo: CodigoAviso, motivo:
     const ultima = n.eventos[0]?.texto.replace(/\s+/g, " ").slice(0, 300);
     const texto = [`*Garimpo: ${n.nome} precisa de você*`, motivo.slice(0, 400), ultima && `Última mensagem: "${ultima}"`, n.whatsapp && `WhatsApp: ${numeroLegivel(n.whatsapp)}`, base && `Abrir a conversa: ${base}/negocios/${negocioId}`].filter(Boolean).join("\n\n");
     await db.aviso.create({ data: { negocioId, codigo, texto } });
+    porTras(despacharAvisos);
+  } catch (e) {
+    console.error("[avisos]", e instanceof Error ? e.message : e);
+  }
+}
+
+/** Aviso sobre o sistema, sem negócio. O mesmo código não se repete em `repeteMs`. */
+export async function avisarSistema(codigo: CodigoAviso, texto: string, repeteMs = REPETE_MS) {
+  try {
+    const cfg = await configAvisos();
+    if (!cfg.ligado || !cfg.numero) return;
+    if (await db.aviso.findFirst({ where: { codigo, criadoEm: { gte: new Date(Date.now() - repeteMs) } }, select: { id: true } })) return;
+    await db.aviso.create({ data: { codigo, texto } });
     porTras(despacharAvisos);
   } catch (e) {
     console.error("[avisos]", e instanceof Error ? e.message : e);
