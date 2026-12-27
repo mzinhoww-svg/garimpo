@@ -24,6 +24,8 @@ export type NovaCobranca = {
   nomeCliente?: string | null;
   negocioId?: string | null;
   validadeDias?: number;
+  /** Vencimento exato; sem ele, vale validadeDias. */
+  expiraEm?: Date;
   agenteNome?: string | null;
 };
 
@@ -204,7 +206,7 @@ export async function criarCobranca(c: NovaCobranca, req?: Request) {
       provedor: a.id,
       negocioId: c.negocioId ?? null,
       agenteNome: c.agenteNome ?? null,
-      expiraEm: new Date(Date.now() + (c.validadeDias ?? 7) * 86_400_000),
+      expiraEm: c.expiraEm ?? new Date(Date.now() + (c.validadeDias ?? 7) * 86_400_000),
       ...criado,
     },
   });
@@ -214,10 +216,10 @@ export async function criarCobranca(c: NovaCobranca, req?: Request) {
   return { ...cobranca, link: `${base}/pagar/${token}` };
 }
 
-/** Pergunta ao provedor se já foi pago; se sim, confirma. */
+/** Pergunta ao provedor se já foi pago; se sim, confirma. Vale também para link cancelado ou trocado: o dinheiro entrou. */
 export async function conferirPagamento(cobrancaId: string, pista?: { pagamentoId?: string }) {
   const c = await db.cobranca.findUnique({ where: { id: cobrancaId } });
-  if (!c || c.status === "PAGA" || c.status === "CANCELADA") return c?.status === "PAGA";
+  if (!c || c.status === "PAGA") return c?.status === "PAGA";
   const v = await integracao("checkout", c.provedor);
   if (!v) return false;
   let pago = false;
@@ -233,9 +235,16 @@ export async function conferirPagamento(cobrancaId: string, pista?: { pagamentoI
 }
 
 export async function confirmarPagamento(cobrancaId: string, como: "provedor" | "manual") {
-  const r = await db.cobranca.updateMany({ where: { id: cobrancaId, status: { notIn: ["PAGA", "CANCELADA"] } }, data: { status: "PAGA", pagaEm: new Date() } });
+  const antes = await db.cobranca.findUnique({ where: { id: cobrancaId }, select: { status: true } });
+  const r = await db.cobranca.updateMany({ where: { id: cobrancaId, status: { not: "PAGA" } }, data: { status: "PAGA", pagaEm: new Date() } });
   if (!r.count) return false;
   const c = await db.cobranca.findUniqueOrThrow({ where: { id: cobrancaId } });
+  // Já pagou: outro link aberto do mesmo negócio deixa de valer.
+  if (c.negocioId) await db.cobranca.updateMany({ where: { negocioId: c.negocioId, status: { in: ["ABERTA", "PENDENTE"] } }, data: { status: "SUBSTITUIDA" } });
+  if (c.negocioId && como === "provedor" && (antes?.status === "SUBSTITUIDA" || antes?.status === "CANCELADA")) {
+    const { avisarDono } = await import("@/lib/avisos");
+    await avisarDono(c.negocioId, "pix_caiu", `Caiu ${brl(c.valor)} por um link antigo, que já tinha sido trocado. O negócio foi fechado por esse valor.`);
+  }
   if (c.negocioId) {
     const n = await db.negocio.findUnique({ where: { id: c.negocioId }, select: { valorFechado: true } });
     await registrarEvento({ negocioId: c.negocioId, agente: "CHECKOUT", tipo: "PAGAMENTO", texto: `Pagou ${brl(c.valor)} (${c.titulo})${como === "manual" ? " · confirmado à mão" : ""}` });

@@ -1,19 +1,21 @@
 import { CampoCidade } from "@/components/campo-cidade";
-import { AtSign, Cloud, ExternalLink, Globe, MapPin, Phone, Star } from "lucide-react";
+import { AtSign, Cloud, ExternalLink, Globe, MapPin, Phone, Star, UserRound } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { anotar, apagarNegocio, criarPrevia, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
+import { anotar, apagarNegocio, criarPrevia, desfazerPreco, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
 import { Icone } from "@/components/icones";
 import { Avatar, Campo, dataHora, quando, SeloEtapa } from "@/components/ui";
-import { ativo, enderecoPublico } from "@/lib/config";
+import { ativo, configPrecos, enderecoPublico } from "@/lib/config";
 import { configPages } from "@/lib/cloudflare-pages";
 import { db } from "@/lib/db";
 import { AGENTES, brl, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
+import { precoDoNegocio } from "@/lib/precos";
+import { diaEHora, reais } from "@/lib/precos-regras";
 import { numeroLegivel } from "@/lib/telefone";
 
 export const metadata = { title: "Negócio" };
@@ -30,6 +32,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
   });
   if (!n) notFound();
   const [modelos, base, checkout, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), ativo("checkout"), configPages()]);
+  const preco = (await configPrecos()).ligado ? await precoDoNegocio(id) : null;
   const pagesLigado = !!pages;
   const padrao = new Set<string>(VARIAVEIS.map((v) => v.id));
   const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)) }));
@@ -268,6 +271,12 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                   {n.telefone && n.telefone !== n.whatsapp && <span className="block text-[12px] text-tinta-3">Maps: {n.telefone}</span>}
                 </span>
               </li>
+              {n.contato && (
+                <li className="flex items-start gap-3">
+                  <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-tinta-3" />
+                  <span>Fala com {n.contato}</span>
+                </li>
+              )}
               {n.endereco && (
                 <li className="flex items-start gap-3">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-tinta-3" />
@@ -300,6 +309,19 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
             {n.observacoes && <p className="mt-4 rounded-xl bg-rebaixo/60 px-3.5 py-3 text-[14px] text-tinta-2">{n.observacoes}</p>}
           </section>
 
+          {preco && preco.feito >= 0 && (
+            <section className="caixa p-5">
+              <h2 className="text-[17px]">Preço</h2>
+              <p className="num mt-2 text-[24px] font-medium leading-none">{reais(preco.vigente.valor)}</p>
+              <p className="mt-2 text-[13px] text-tinta-3">
+                {preco.vigente.degrau ? (preco.vigente.validaAte ? `Oferta em vigor até ${diaEHora(preco.vigente.validaAte)}.` : "Combinado por você, sem prazo.") : preco.feito ? "O desconto oferecido já venceu." : "Preço cheio, já dito à pessoa."}
+              </p>
+              <form action={desfazerPreco.bind(null, n.id)} className="mt-3">
+                <Confirmar className="btn btn-linha btn-sm" texto="Desfazer mesmo?">Desfazer último preço</Confirmar>
+              </form>
+            </section>
+          )}
+
           {n.cobrancas.length > 0 && (
             <section className="caixa overflow-hidden">
               <h2 className="border-b border-linha px-5 py-3.5 text-[17px]">Cobranças</h2>
@@ -308,7 +330,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                   <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-[14px]">
                     <span className="min-w-0 flex-1 truncate">{c.titulo}</span>
                     <span className="num">{brl(c.valor)}</span>
-                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : c.status === "CANCELADA" ? "selo-erro" : "selo-alerta"}`}>{c.status.toLowerCase()}</span>
+                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : ["CANCELADA", "SUBSTITUIDA", "EXPIRADA"].includes(c.status) ? "" : "selo-alerta"}`}>{{ ABERTA: "aguardando", PENDENTE: "processando", PAGA: "paga", CANCELADA: "cancelada", SUBSTITUIDA: "trocada", EXPIRADA: "vencida" }[c.status] ?? c.status.toLowerCase()}</span>
                     <Copiar texto={`${base}/pagar/${c.token}`} rotulo="Link" />
                   </li>
                 ))}

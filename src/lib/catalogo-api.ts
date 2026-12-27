@@ -9,7 +9,7 @@ export const ROTAS: RotaApi[] = [
   { area: "negocios", metodo: "GET", caminho: "/api/v1/negocios", faz: "Lista negócios da esteira.", consulta: { etapa: "ENCONTRADO|PREVIA_PRONTA|CONTATADO|RESPONDEU|FECHADO|DESCARTADO", q: "busca por nome/cidade", limite: "1-200 (padrão 50)" } },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios", faz: "Cria um negócio. Se já existir com o mesmo placeId ou WhatsApp, devolve o existente (novo: false).", corpo: { nome: "Marcenaria Tavares", whatsapp: "19998765432", cidade: "Campinas", categoria: "Barbearia", endereco: "Rua X, 10", site: null, instagram: "@marcenariatavares", nota: 4.8, avaliacoes: 120, linkMaps: "https://maps…", placeId: "ChIJ…", observacoes: "achado pelo agente" } },
   { area: "negocios", metodo: "GET", caminho: "/api/v1/negocios/{id}", faz: "Ficha completa: dados, histórico, conversa, prévias e cobranças." },
-  { area: "negocios", metodo: "PATCH", caminho: "/api/v1/negocios/{id}", faz: "Atualiza dados do negócio. retomarEm marca o dia em que a IA volta a falar com quem só mandou resposta automática (null desmarca; enviar uma mensagem também desmarca).", corpo: { whatsapp: "19998765432", observacoes: "…", conversaPausada: false, retomarEm: "2027-01-05" } },
+  { area: "negocios", metodo: "PATCH", caminho: "/api/v1/negocios/{id}", faz: "Atualiza dados do negócio. retomarEm (AAAA-MM-DD, ou AAAA-MM-DDTHH:MM para uma hora exata) marca quando a IA volta a falar com quem só mandou resposta automática (null desmarca; enviar uma mensagem também desmarca).", corpo: { whatsapp: "19998765432", observacoes: "…", conversaPausada: false, retomarEm: "2027-01-05" } },
   { area: "negocios", metodo: "DELETE", caminho: "/api/v1/negocios/{id}", faz: "Apaga o negócio e tudo dele." },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/etapa", faz: "Move de etapa. FECHADO aceita valorFechado em centavos; DESCARTADO aceita motivo.", corpo: { etapa: "DESCARTADO", motivo: "sem_interesse|nao_respondeu|sem_whatsapp|fora_do_perfil|outro", valorFechado: 49700 } },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/notas", faz: "Anota algo no histórico.", corpo: { texto: "Dono só atende depois das 18h." } },
@@ -29,7 +29,7 @@ export const ROTAS: RotaApi[] = [
   { area: "previas", metodo: "PATCH", caminho: "/api/v1/previas/{id}", faz: "Muda o status da prévia. publicar=true põe (ou atualiza) no Cloudflare Pages e devolve o link de lá; publicar=false tira do ar. DESCARTADA também tira do ar.", corpo: { status: "RASCUNHO|ENVIADA|APROVADA|DESCARTADA", publicar: true } },
   // Conversas
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/situacao", faz: "Daria para enviar agora? Mostra a trava que bloqueia e o estado do WhatsApp.", consulta: { negocioId: "obrigatório" } },
-  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, tem_site, limite_novos, fora_do_horario, consulta_falhou, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
+  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, preco, tem_site, limite_novos, fora_do_horario, consulta_falhou, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/novas", faz: "Respostas que chegaram desde um momento (para o agente responder). Automáticas vêm marcadas. Áudio vem com midia=\"audio\", transcricao e midiaUrl.", consulta: { desde: "ISO 8601 (padrão: 24 h atrás)", automaticas: "1 para incluir" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/audio", faz: "Envia nota de voz. JSON {negocioId, texto}: a Voz ligada (grátis, ElevenLabs, OpenAI) fala o texto. multipart {negocioId, gravacao}: manda um áudio gravado.", corpo: { negocioId: "…", texto: "Oi, Renata! Fiz uma prévia do site de vocês, posso te mandar?" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/transcrever", faz: "Transcreve de novo um áudio recebido (Conexões → Transcrição).", corpo: { eventoId: "…" } },
@@ -76,8 +76,8 @@ export const ROTAS: RotaApi[] = [
   { area: "skills", metodo: "DELETE", caminho: "/api/v1/skills/{slug}", faz: "Apaga a skill." },
   { area: "skills", metodo: "POST", caminho: "/api/v1/skills/importar", faz: "Importa todas as skills de um repositório do GitHub.", corpo: { repo: "https://github.com/dono/repo", token: "opcional, só para privado" } },
   // Cobranças
-  { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas", faz: "Lista cobranças.", consulta: { status: "ABERTA|PENDENTE|PAGA|CANCELADA", negocioId: "opcional" } },
-  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de pagamento no checkout ligado. valor em centavos.", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
+  { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas", faz: "Lista cobranças.", consulta: { status: "ABERTA|PENDENTE|PAGA|CANCELADA|SUBSTITUIDA|EXPIRADA", negocioId: "opcional" } },
+  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de pagamento no checkout ligado. valor em centavos. Com negocioId, só o valor em vigor do negócio (campo preco em GET /negocios/{id}).", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
   { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas/{id}", faz: "Uma cobrança (pergunta ao provedor se já foi paga)." },
   { area: "cobrancas", metodo: "PATCH", caminho: "/api/v1/cobrancas/{id}", faz: "Marca como paga (Pix direto) ou cancela.", corpo: { status: "PAGA|CANCELADA" } },
   // Conexões e sistema
@@ -102,7 +102,7 @@ export const AREAS: Record<string, string> = {
   cobrancas: "Links de pagamento no checkout ligado.",
   ia: "A IA interna que responde as conversas (rascunho ou automático) e a voz.",
   conexoes: "Chaves de checkout, WhatsApp, Rastro, e-mail, IA, transcrição e voz.",
-  regua: "Retomadas automáticas: quem não respondeu, viu a prévia ou sumiu.",
+  regua: "Retomadas automáticas: quem não respondeu, viu a prévia, sumiu, recebeu o preço ou está com Pix em aberto.",
   travas: "Cada trava liga e desliga sozinha: pausa, modo teste, limites, horário, IA e teto de gasto.",
   custos: "Gasto com IA, transcrição e voz, e o que os agentes externos reportam.",
   sistema: "Ajustes gerais e senha.",

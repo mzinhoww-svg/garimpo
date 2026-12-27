@@ -3,7 +3,7 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
- *   PARTE=envio, PARTE=robo, PARTE=regua ou PARTE=copias roda só uma parte (podem rodar juntas).
+ *   PARTE=envio, robo, regua, venda ou copias roda só uma parte (elas podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import path from "node:path";
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
 const PARTE = process.env.PARTE ?? "";
-const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "copias" ? 30 : 0));
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "venda" ? 40 : PARTE === "copias" ? 30 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -607,6 +607,207 @@ try {
     const c = (await api("GET", "/regua")).regua;
     assert.equal(c.ligada, false); assert.match(c.parada.motivo, /pediram para parar/);
     assert.equal(para(n).length, 1);
+  });
+
+  // ---------------------------------------------------------------- venda
+  parte = "venda";
+  if (!PARTE || PARTE === "venda") {
+    config("ativo.ia", "compativel");
+    await api("PUT", "/conversas/ia", { modo: "automatico" });
+    await api("PUT", "/travas", { id: "horario", ligado: true, inicio: "00:00", fim: "23:59", dias: [0, 1, 2, 3, 4, 5, 6] });
+    await api("PUT", "/travas", { id: "iaPorConversa", ligado: false });
+    config("integracao.checkout.pix_manual", { chave: "pix@exemplo.com", nome: "LOJA", cidade: "CUIABA" });
+    config("ativo.checkout", "pix_manual");
+  }
+  const ofertas = (n) => db.prepare("select degrau, valor, validaAte, origem from Oferta where negocioId=? order by degrau").all(n.id);
+  const cobrancas = (n) => db.prepare("select * from Cobranca where negocioId=? order by criadoEm").all(n.id);
+  const notas = (n) => db.prepare("select texto from Evento where negocioId=? and tipo='NOTA'").all(n.id).map((e) => e.texto).join("\n");
+  /** A pessoa escreve e a IA responde com `r`. Devolve a mensagem que saiu, se saiu. */
+  const conversa = async (n, texto, r, sai = true) => {
+    resposta = r;
+    envelhecer(n, 0.001); // mais de 1 minuto: não parece robô
+    const antes = para(n).length;
+    pedidosIa = [];
+    await chega(n.whatsapp, texto);
+    if (sai) assert.ok(await ate(() => para(n).length > antes), `a IA não respondeu a "${texto}"`);
+    else { assert.ok(await ate(() => pedidosIa.length > 0)); await dorme(2500); assert.equal(para(n).length, antes, "não devia sair"); }
+    await dorme(300);
+    return para(n).at(-1);
+  };
+  const diz = (mensagem, x = {}) => ({ acao: "responder", mensagem, ...x });
+  const comProposta = async () => { const n = await contatado(); await conversa(n, "quanto custa?", diz("O site fica em R$ 1.200, no ar em até 7 dias. Quer seguir?")); return n; };
+  await prova("a mensagem com o preço cria a proposta, uma vez só", async () => {
+    const n = await comProposta();
+    assert.deepEqual(ofertas(n).map((o) => [o.degrau, o.valor, o.validaAte, o.origem]), [[0, 120000, null, "IA"]]);
+    await conversa(n, "quanto mesmo?", diz("R$ 1.200, no Pix."));
+    assert.equal(ofertas(n).length, 1);
+    assert.deepEqual((await api("GET", `/negocios/${n.id}`)).preco.proximo.valor, 100000);
+  });
+  await prova("a IA não pula degrau: R$ 800 volta para ser reescrito, e R$ 1.000 sai com prazo", async () => {
+    const n = await comProposta();
+    let v = 0;
+    const t = await conversa(n, "achei caro", () => (v++ ? diz("Consigo R$ 1.000 à vista. Fechamos?", { objecao: "preco" }) : diz("Faço por R$ 800.", { objecao: "preco" })));
+    assert.match(t, /R\$ 1\.000.*vale até \d\d\/\d\d às \d+h/);
+    assert.ok(!para(n).some((x) => x.includes("800")));
+    const [, o] = ofertas(n);
+    const horas = (new Date(o.validaAte) - Date.now()) / 3_600_000;
+    assert.ok(horas >= 47.9 && horas <= 49, String(horas));
+    assert.match(pedidosIa[0], /R\$ 1\.000/); assert.doesNotMatch(pedidosIa[0], /R\$ 800|R\$ 600/);
+  });
+  await prova("desconto sem objeção de preço, porcentagem e valor inventado não saem; o dono é avisado", async () => {
+    for (const r of [diz("Faço por R$ 1.000 para você."), diz("Só hoje, 60% off!"), diz("Fecho em quinhentos reais.", { objecao: "preco" })]) {
+      const n = await comProposta();
+      const antes = avisos().length;
+      await conversa(n, "me conta mais", r, false);
+      assert.equal(ofertas(n).length, 1);
+      assert.match(notas(n), /IA desistiu/);
+      assert.ok(await ate(() => avisos().length > antes), "não avisou");
+    }
+  });
+  await prova("agente pela API segue a mesma escada; dois descontos ao mesmo tempo dão um só", async () => {
+    const n = await comProposta();
+    const manda = (texto) => api("POST", "/conversas/enviar", { negocioId: n.id, texto });
+    for (const t of ["Fica por R$ 599", "Fica por R$ 1.000", "50% de desconto"]) assert.equal((await manda(t)).erro, "preco", t);
+    await conversa(n, "tá caro", { acao: "aguardar" }, false);
+    const rs = await Promise.all([manda("Fica por R$ 1.000"), manda("Fica por R$ 1.000")]);
+    assert.equal(rs.filter((r) => r.status === 200).length, 1, JSON.stringify(rs.map((r) => r.erro)));
+    assert.equal(ofertas(n).length, 2);
+    assert.equal((await api("POST", "/cobrancas", { titulo: "Site", valor: 80000, negocioId: n.id })).erro, "preco");
+    const pix = await Promise.all([1, 2, 3].map(() => api("POST", "/cobrancas", { titulo: "Site", valor: 100000, negocioId: n.id })));
+    assert.deepEqual(pix.map((r) => r.status), [201, 201, 201]);
+    assert.equal(cobrancas(n).length, 1, "duplicou o Pix");
+  });
+  await prova("quer fechar: sai um Pix no valor em vigor, que vence com a oferta; vencida, volta ao cheio", async () => {
+    const n = await comProposta();
+    await conversa(n, "tá caro", diz("Consigo R$ 1.000 à vista até [data e hora].", { objecao: "preco" }));
+    const antes = avisos().length;
+    const t = await conversa(n, "fechado, manda o pix", { acao: "cobrar", mensagem: "Combinado! Segue o link." });
+    const [c] = cobrancas(n);
+    assert.equal(c.valor, 100000); assert.equal(c.expiraEm, ofertas(n)[1].validaAte);
+    assert.ok(t.includes(`/pagar/${c.token}`) && !/\[/.test(t), t);
+    assert.ok(await ate(() => avisos().length === antes + 1), "não avisou o dono");
+    await conversa(n, "manda de novo?", { acao: "cobrar", mensagem: "Claro." });
+    assert.equal(cobrancas(n).length, 1, "duplicou o Pix");
+    db.prepare("update Oferta set validaAte=? where negocioId=? and degrau=1").run(noBanco(60_000), n.id);
+    let v = 0;
+    const aviso = await conversa(n, "agora vai, manda", () => (v++ ? diz("O prazo do desconto passou, e agora fica em R$ 1.200. Seguimos?") : { acao: "cobrar", mensagem: "Segue." }));
+    assert.match(aviso, /1\.200/); assert.equal(cobrancas(n).length, 1, "cobrou outro valor sem avisar");
+    const segundo = await conversa(n, "tá, pode mandar", { acao: "cobrar", mensagem: "Combinado, R$ 1.200." });
+    assert.match(segundo, /Valor: R\$ 1\.200/);
+    assert.deepEqual(cobrancas(n).map((x) => [x.valor, x.status]), [[100000, "SUBSTITUIDA"], [120000, "ABERTA"]]);
+    // A pessoa pagou o link antigo: o dinheiro entrou, então vale, e o outro link sai do ar.
+    assert.equal((await api("PATCH", `/cobrancas/${c.id}`, { status: "PAGA" })).cobranca.status, "PAGA");
+    assert.deepEqual(cobrancas(n).map((x) => x.status), ["PAGA", "SUBSTITUIDA"]);
+    assert.equal((await ficha(n)).etapa, "FECHADO");
+  });
+  await prova("Pix: sem o seu Não caiu nada sai; com ele, uma ajuda; venceu, avisa e fica com você", async () => {
+    const n = await comProposta();
+    await conversa(n, "fechado", { acao: "cobrar", mensagem: "Segue o link." });
+    envelhecer(n, 1.5);
+    db.prepare("update Cobranca set criadoEm=?, perguntas=9 where negocioId=?").run(noBanco(1.5 * DIA), n.id);
+    const antes = para(n).length;
+    regua();
+    await dorme(3000);
+    assert.equal(para(n).length, antes, "cobrou sem confirmação");
+    assert.equal((await naFila(n)).estado, "ESPERA");
+    db.prepare("update Cobranca set naoCaiuEm=? where negocioId=?").run(noBanco(0), n.id);
+    assert.ok(await ate(() => para(n).length === antes + 1), "não ajudou");
+    await dorme(2500);
+    assert.equal(para(n).length, antes + 1);
+    assert.equal(toques(n)[0].sequencia, "PIX");
+    desligar();
+    const av = avisos().length;
+    db.prepare("update Cobranca set expiraEm=? where negocioId=?").run(noBanco(60_000), n.id);
+    assert.ok(await ate(() => cobrancas(n)[0].status === "EXPIRADA" && avisos().length === av + 1), "não avisou o vencimento");
+    assert.equal((await naFila(n)).estado, "VOCE");
+  });
+  await prova("a terceira resposta à mesma objeção não sai", async () => {
+    const n = await comProposta();
+    for (let i = 0; i < 2; i++) await conversa(n, "vou pensar", diz("Ficou algum ponto em aberto?", { objecao: "pensar" }));
+    let v = 0;
+    const t = await conversa(n, "ainda vou pensar", () => (v++ ? { acao: "retomar", em: daqui(5), mensagem: "Combinado, te chamo depois." } : diz("Mas pensa em quê?", { objecao: "pensar" })));
+    assert.equal(t, "Combinado, te chamo depois.");
+    assert.ok((await ficha(n)).retomarEm);
+  });
+  await prova("me chama na quinta: agenda, suspende a régua e retoma no dia", async () => {
+    const n = await comProposta();
+    await conversa(n, "agora não, me chama outro dia", { acao: "retomar", em: daqui(9), mensagem: "Combinado!" });
+    const marcada = (await ficha(n)).retomarEm;
+    assert.ok(new Date(marcada) > new Date(Date.now() + 7 * DIA));
+    for (const t of ["ok, obrigado", "certo, e vocês atendem sábado?"]) { await conversa(n, t, { acao: "aguardar" }, false); assert.equal((await ficha(n)).retomarEm, marcada, `"${t}" apagou a data`); }
+    envelhecer(n, 5);
+    assert.equal((await naFila(n)).estado, "ESPERA");
+    resposta = diz("Oi! Ficamos de falar hoje. Seguimos com a página?");
+    pedidosIa = [];
+    const antes = para(n).length;
+    venceu(n);
+    assert.ok(await ate(() => para(n).length === antes + 1), "não retomou");
+    assert.match(pedidosIa[0], /CHEGOU O DIA QUE A PESSOA PEDIU/); assert.doesNotMatch(pedidosIa[0], /ATENDIMENTO AUTOMÁTICO, NÃO/);
+    await dorme(2000);
+    assert.equal((await ficha(n)).retomarEm, null);
+  });
+  await prova("agora não, sem data: oito semanas; data que não serve volta para a IA", async () => {
+    const n = await comProposta();
+    let v = 0;
+    const t = await conversa(n, "me chama hoje mais tarde", () => (v++ ? { acao: "retomar", mensagem: "Combinado!" } : { acao: "retomar", em: "2020-01-01", mensagem: "Te chamo hoje." }));
+    assert.equal(t, "Combinado!"); assert.equal(v, 2);
+    const dias = (new Date((await ficha(n)).retomarEm) - Date.now()) / DIA;
+    assert.ok(dias > 54 && dias < 59, String(dias));
+  });
+  await prova("modo rascunho: quem recusou sai na hora, sem esperar a aprovação", async () => {
+    const n = await comProposta();
+    await api("PUT", "/conversas/ia", { modo: "rascunho" });
+    await conversa(n, "não vou querer", { acao: "encerrar", mensagem: "Sem problema!" }, false);
+    await api("PUT", "/conversas/ia", { modo: "automatico" });
+    assert.ok(await ate(async () => (await ficha(n)).etapa === "DESCARTADO"));
+  });
+  await prova("recusou: encerra e um ok não reabre; número errado não recebe mais nada", async () => {
+    const n = await comProposta();
+    await conversa(n, "não vou querer", { acao: "encerrar", mensagem: "Sem problema, obrigado!" });
+    assert.ok(await ate(async () => (await ficha(n)).etapa === "DESCARTADO"));
+    await chega(n.whatsapp, "ok");
+    await dorme(1500);
+    assert.equal((await ficha(n)).etapa, "DESCARTADO");
+    assert.equal(await naFila(n), undefined);
+    const e = await contatado();
+    await conversa(e, "não é da loja, esse número é meu", { acao: "encerrar", mensagem: "Desculpe o engano!", numeroErrado: true });
+    assert.ok(await ate(async () => (await enviar(e)).erro === "pediu_parar"));
+  });
+  await prova("régua: a primeira oferta sai uma vez, com valor e prazo, e entra na escada", async () => {
+    const n = await comProposta();
+    envelhecer(n, 4);
+    db.prepare("update Oferta set criadoEm=? where negocioId=?").run(noBanco(4 * DIA), n.id);
+    assert.deepEqual([(await naFila(n)).sequencia, (await naFila(n)).passo], ["PROPOSTA", 1]);
+    await api("POST", `/regua/${n.id}`, { acao: "pular" });
+    assert.equal((await naFila(n)).passo, 2);
+    const antes = para(n).length;
+    regua();
+    assert.ok(await ate(() => para(n).length === antes + 1), "não enviou");
+    await dorme(2500);
+    assert.equal(para(n).length, antes + 1);
+    assert.match(para(n).at(-1), /R\$ 1\.000/); assert.match(para(n).at(-1), /\d\d\/\d\d às \d+h/); assert.doesNotMatch(para(n).at(-1), /[[\]]/);
+    assert.deepEqual(ofertas(n).map((o) => [o.degrau, o.origem]), [[0, "IA"], [1, "REGUA"]]);
+    desligar();
+  });
+  await prova("reconquista: uma vez, 60 dias depois, e sem prometer exemplo atualizado", async () => {
+    const n = await contatado();
+    await conversa(n, "o que vocês fazem?", diz("Fazemos páginas. Quer ver um exemplo?"));
+    envelhecer(n, 66);
+    assert.equal((await naFila(n)).sequencia, "RECONQUISTA");
+    const antes = para(n).length;
+    regua();
+    assert.ok(await ate(() => para(n).length === antes + 1), "não enviou");
+    await dorme(2500);
+    assert.equal(para(n).length, antes + 1);
+    assert.match(para(n).at(-1), /chegaram a resolver/);
+    desligar();
+  });
+  await prova("preço que você diz pelo celular entra na conta", async () => {
+    const n = await comProposta();
+    const r = await fetch(`http://127.0.0.1:${APP}/api/whatsapp/baileys`, { method: "POST", headers: { "x-whatsapp-token": "tok" }, body: JSON.stringify({ id: `r${++seq}`, jid: `${n.whatsapp}@s.whatsapp.net`, telefone: n.whatsapp, deMim: true, texto: "Pra você faço por R$ 900", em: new Date().toISOString() }) });
+    assert.equal(r.status, 200);
+    const { vigente } = (await api("GET", `/negocios/${n.id}`)).preco;
+    assert.deepEqual([vigente.valor, vigente.validaAte], [90000, null]);
   });
   parte = "copias";
   const COPIAS = path.join(PASTA, "copias");

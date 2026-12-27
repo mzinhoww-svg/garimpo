@@ -24,6 +24,7 @@ export async function registrarEvento(
     transcricao?: string | null;
     porIa?: boolean;
     tokens?: number | null;
+    objecao?: string | null;
     lidaEm?: Date | null;
   } & Autor,
   c: Cliente = db,
@@ -43,6 +44,7 @@ export async function registrarEvento(
       transcricao: e.transcricao?.slice(0, 8000) ?? null,
       porIa: e.porIa ?? false,
       tokens: e.tokens ?? null,
+      objecao: e.objecao ?? null,
       lidaEm: e.lidaEm ?? null,
       ...(e.criadoEm ? { criadoEm: e.criadoEm } : {}),
     },

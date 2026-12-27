@@ -41,7 +41,7 @@ export async function decidirRascunho(eventoId: string, acao: "enviar" | "descar
   }
   const texto = String(f.get("texto") ?? r.texto).trim();
   try {
-    await enviarMensagem(r.negocioId, texto, { ...autor, agenteNome: `${autor.agenteNome} (rascunho da IA)` }, { manual: true, porIa: texto === r.texto, tokens: r.tokens, emAudio: f.get("audio") === "1" });
+    await enviarMensagem(r.negocioId, texto, { ...autor, agenteNome: `${autor.agenteNome} (rascunho da IA)` }, { manual: true, porIa: texto === r.texto, tokens: r.tokens, objecao: r.objecao, emAudio: f.get("audio") === "1" });
     await db.evento.delete({ where: { id: eventoId } });
     revalidatePath("/conversas");
     return { ok: true, mensagem: "Enviada." };

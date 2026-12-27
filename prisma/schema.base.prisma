@@ -68,6 +68,8 @@ model Negocio {
   valorFechado       Int?
   motivoDescarte     String?
   observacoes        String?
+  /// Como a pessoa se apresentou na conversa.
+  contato            String?
   whatsappJid        String?
   semWhatsapp        Boolean   @default(false)
   respostaAutomatica Boolean   @default(false)
@@ -82,6 +84,7 @@ model Negocio {
   cobrancas          Cobranca[]
   regua              Regua?
   toques             Toque[]
+  ofertas            Oferta[]
 
   @@index([etapa])
   @@index([whatsapp])
@@ -115,6 +118,8 @@ model Evento {
   porIa        Boolean   @default(false)
   /// Tokens gastos pela IA nesta mensagem (entrada + saída).
   tokens       Int?
+  /// Objeção que esta mensagem da IA responde (preco, pensar, socio...): limita a insistência.
+  objecao      String?
   /// Quando a resposta foi vista no painel (null = nova).
   lidaEm       DateTime?
   criadoEm   DateTime @default(now())
@@ -257,6 +262,10 @@ model Cobranca {
   agenteNome    String?
   criadoEm      DateTime  @default(now())
   pagaEm        DateTime?
+  /// Pix direto: o dono respondeu "Não caiu". Sem isso a régua não fala do pagamento.
+  naoCaiuEm     DateTime?
+  /// Quantas vezes já perguntamos ao dono se o Pix caiu.
+  perguntas     Int       @default(0)
   expiraEm      DateTime
 
   @@index([status, criadoEm])
@@ -503,4 +512,25 @@ model Toque {
   @@unique([negocioId, sequencia, passo, ciclo])
   @@index([status, criadoEm])
   @@index([mensagemId])
+}
+
+/// Preço dito a um negócio. Cada degrau é oferecido uma vez só; o valor em vigor
+/// sai daqui (src/lib/precos-regras.ts), nunca do texto da IA.
+model Oferta {
+  id        String    @id @default(cuid())
+  negocioId String
+  negocio   Negocio   @relation(fields: [negocioId], references: [id], onDelete: Cascade)
+  /// 0 = preço cheio (a proposta); 1, 2, 3 = descontos.
+  degrau    Int
+  /// Centavos.
+  valor     Int
+  /// Vazio: sem prazo (preço cheio, ou oferta feita à mão).
+  validaAte DateTime?
+  /// IA | REGUA | AGENTE | VOCE
+  origem    String
+  eventoId  String?
+  criadoEm  DateTime  @default(now())
+
+  @@unique([negocioId, degrau])
+  @@index([criadoEm])
 }

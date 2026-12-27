@@ -11,7 +11,7 @@ export async function gerarPixMp(token: string, _: Resultado, f: FormData): Prom
   const email = z.string().trim().toLowerCase().email().safeParse(f.get("email"));
   if (!email.success) return { ok: false, mensagem: "Digite um e-mail válido (o Mercado Pago pede)." };
   const c = await db.cobranca.findUnique({ where: { token } });
-  if (!c || c.provedor !== "mercadopago" || c.status === "PAGA" || c.status === "CANCELADA" || c.expiraEm < new Date()) return { ok: false, mensagem: "Este link não aceita mais pagamento." };
+  if (!c || c.provedor !== "mercadopago" || (c.status !== "ABERTA" && c.status !== "PENDENTE") || c.expiraEm < new Date()) return { ok: false, mensagem: "Este link não aceita mais pagamento." };
   try {
     const r = await pixMercadoPago(c.id, email.data);
     return { ok: true, dados: { copiaCola: r.copiaCola, imagem: r.imagem } };

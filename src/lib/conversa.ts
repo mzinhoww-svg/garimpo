@@ -3,12 +3,15 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { avisarDono, despacharAvisos, porTras } from "@/lib/avisos";
 import { bloquearContato, importarPedidosAntigos, pediuParar, TEXTO_PARAR } from "@/lib/bloqueios";
-import { configConversa, configRegua, salvarConversa, trancarEnvio } from "@/lib/config";
+import { configConversa, configPrecos, configRegua, salvarConversa, trancarEnvio } from "@/lib/config";
 import { db } from "@/lib/db";
 import { checarTexto, type Violacao } from "@/lib/lista-negra";
 import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 import { salvarMidia } from "@/lib/midia";
+import { anotarPrecoSeu, precoDoNegocio, registrarOferta, textoDaOferta, type Origem } from "@/lib/precos";
+import { comPrazo, lerPreco, reais, validadeDe, type LeituraPreco, type SituacaoPreco } from "@/lib/precos-regras";
 import { dentroDoHorario, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica } from "@/lib/regras";
+import { soConfirmou } from "@/lib/regua-regras";
 import { temSiteProprio } from "@/lib/site";
 import { mesmoNumero, variantes } from "@/lib/telefone";
 import { ErroVoz, falar, transcrever } from "@/lib/voz";
@@ -17,7 +20,7 @@ import { certezaQueNaoSaiu, whatsapp, type Recebida } from "@/lib/whatsapp";
 /**
  * Conversa: o único caminho de envio. Toda mensagem passa pelas travas, na
  * ordem: pediu para parar, pausado, conversa parada, descartado, sem WhatsApp, modo teste,
- * horário, limite diário, espaçamento entre primeiras mensagens, lista negra e conexão.
+ * horário, limite diário, espaçamento entre primeiras mensagens, lista negra, preço e conexão.
  * Responder a quem escreveu por último não passa por horário, limite diário nem espaçamento.
  */
 
@@ -36,6 +39,7 @@ export type Bloqueio =
   | "tem_site"
   | "consulta_falhou"
   | "conversa_andou"
+  | "preco"
   | "espacamento"
   | "lista_negra"
   | "sem_provedor"
@@ -111,13 +115,29 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
   return null;
 }
 
+/** Quem escreveu não foi uma pessoa: só saem o preço em vigor ou o próximo degrau, quando ele cabe. */
+export async function conferirPreco(negocioId: string, texto: string, degrau?: number, c: Cliente = db, prazo: Date | null = null): Promise<{ erro: string | null; oferta: LeituraPreco["oferta"]; situacao: SituacaoPreco } | null> {
+  const cfg = await configPrecos(c);
+  if (!cfg.ligado) return null;
+  const situacao = await precoDoNegocio(negocioId, c);
+  const abertas = await c.cobranca.findMany({ where: { negocioId, status: { in: ["ABERTA", "PENDENTE"] } }, select: { expiraEm: true } });
+  const l = lerPreco(texto, cfg, situacao, degrau, [prazo, ...abertas.map((x) => x.expiraEm)]);
+  if (!l.problema) return { erro: null, oferta: l.oferta, situacao };
+  if (l.prazo) return { erro: `"${l.problema}" é um prazo que o sistema não deu. O fim da oferta se escreve [data e hora], e o site fica pronto em até ${cfg.prazoDias} dias.`, oferta: null, situacao };
+  const podem = [situacao.vigente.valor, ...(degrau === undefined && situacao.proximo && situacao.feito >= 0 ? [situacao.proximo.valor] : [])];
+  return { erro: `"${l.problema}" não é um valor que pode sair agora. Em vigor: ${reais(podem[0])}.${podem[1] ? ` Se o preço for o que impede, o próximo é ${reais(podem[1])}.` : ""} Porcentagem e parcela não saem.`, oferta: null, situacao };
+}
+
+/** A oferta que vai junto com o envio. undefined: preço livre (uma pessoa no painel). */
+type OfertaNoEnvio = { texto: string; degrau?: number; validaAte: Date | null; esperado: number | null; origem: Origem };
+
 /**
  * Confere as travas de novo e já ocupa a vaga, uma reserva por vez: dois envios
  * simultâneos nunca enxergam a mesma vaga livre. O bloqueio volta como valor,
  * sem desfazer a transação: no SQLite a conexão é uma só, e desfazer levaria
  * junto o que outra parte do sistema gravou no mesmo instante.
  */
-async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean; lidas: string[] }> {
+async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"], preco?: OfertaNoEnvio): Promise<EnvioBloqueado | { id: string; primeira: boolean; lidas: string[]; oferta: { id: string; degrau: number; valor: number; validaAte: Date | null } | null }> {
   return db.$transaction(
     async (tx) => {
       await trancarEnvio(tx);
@@ -128,6 +148,11 @@ async function reservar(negocioId: string, manual: boolean, retomada = false, co
       if (b) return b;
       const andou = await conferir?.(tx);
       if (andou) return new EnvioBloqueado("conversa_andou", andou);
+      // A escada anda aqui, com a vaga trancada: o mesmo desconto nunca sai duas vezes.
+      let oferta: { id: string; degrau: number; valor: number; validaAte: Date | null } | null = null;
+      const p = preco && (await conferirPreco(negocioId, preco.texto, preco.degrau, tx, preco.validaAte));
+      if (p?.erro) return new EnvioBloqueado("preco", p.erro);
+      if (p && (p.oferta?.degrau ?? null) !== preco!.esperado) return new EnvioBloqueado("conversa_andou", "O preço deste negócio mudou antes do envio.");
       const resposta = !retomada && (await esperaResposta(negocioId, tx));
       if (primeira && !manual && !resposta) {
         const { lerExtras } = await import("@/lib/travas");
@@ -140,7 +165,11 @@ async function reservar(negocioId: string, manual: boolean, retomada = false, co
       }
       const e = await tx.envio.create({ data: { negocioId, automatico: !manual, primeira, resposta }, select: { id: true } });
       const lidas = await tx.evento.findMany({ where: { negocioId, ...DE_GENTE }, orderBy: { criadoEm: "desc" }, take: 100, select: { id: true } });
-      return { id: e.id, primeira, lidas: lidas.map((x) => x.id) };
+      if (p?.oferta) {
+        const o = { degrau: p.oferta.degrau, valor: p.oferta.valor, validaAte: preco!.validaAte };
+        oferta = { ...o, ...(await registrarOferta({ negocioId, ...o, origem: preco!.origem }, tx)) };
+      }
+      return { id: e.id, primeira, lidas: lidas.map((x) => x.id), oferta };
     },
     { maxWait: 15_000, timeout: 15_000 },
   );
@@ -174,6 +203,10 @@ export type OpcoesEnvio = {
   audioPronto?: { audio: Buffer; mime: string; ptt?: boolean; transcricao?: string | null } | null;
   /** Retomada da régua: conta no limite por dia mesmo se a pessoa escreveu por último ("ok"). */
   retomada?: boolean;
+  /** Desconto que a régua oferece neste passo. */
+  degrau?: number;
+  /** Objeção que a mensagem da IA responde. */
+  objecao?: string | null;
   /** Última conferência, já com a vaga trancada. Devolve por que não enviar, ou null. */
   conferir?: (c: Prisma.TransactionClient) => Promise<string | null>;
 };
@@ -193,6 +226,19 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
       throw new EnvioBloqueado("lista_negra", `O texto tem ${lista.violacoes.length === 1 ? "um termo" : `${lista.violacoes.length} termos`} da lista negra: ${lista.violacoes.map((v) => `"${v.trecho}"`).join(", ")}.`, { violacoes: lista.violacoes });
     }
   }
+
+  // Preço: uma pessoa no painel diz o que quiser; o resto segue a escada.
+  let preco: OfertaNoEnvio | undefined;
+  const lido = await conferirPreco(n.id, texto, opcoes.degrau);
+  if (lido) {
+    if (lido.erro && !manual) throw new EnvioBloqueado("preco", lido.erro);
+    if (opcoes.degrau !== undefined && lido.oferta?.degrau !== opcoes.degrau) throw new EnvioBloqueado("preco", "O texto deste passo precisa dizer o valor do desconto.");
+    const daEscada = !lido.erro && lido.oferta && (!manual || opcoes.porIa || texto.includes("[data e hora]")) ? lido.oferta : null;
+    const validaAte = daEscada ? validadeDe(daEscada.horas) : null;
+    texto = comPrazo(texto, validaAte ?? (daEscada ? null : lido.situacao.vigente.validaAte), !!daEscada?.degrau);
+    if (!manual || daEscada) preco = { texto, degrau: opcoes.degrau, validaAte, esperado: daEscada?.degrau ?? null, origem: autor.agente === "REGUA" ? "REGUA" : opcoes.porIa ? "IA" : manual ? "VOCE" : "AGENTE" };
+  }
+  if (texto.includes("[data e hora]")) throw new EnvioBloqueado("preco", "O texto cita um prazo, mas não há oferta com prazo neste negócio.");
 
   const cliente = await whatsapp();
   if (!cliente) throw new EnvioBloqueado("sem_provedor", "Nenhum WhatsApp ligado. Escolha um em Conexões.");
@@ -225,7 +271,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     }
   }
 
-  const vaga = await reservar(n.id, manual, opcoes.retomada, opcoes.conferir);
+  const vaga = await reservar(n.id, manual, opcoes.retomada, opcoes.conferir, preco);
   if (vaga instanceof EnvioBloqueado) throw vaga;
   const { primeira } = vaga;
 
@@ -236,6 +282,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     const erro = (e instanceof Error ? e.message : String(e)).slice(0, 300);
     if (certezaQueNaoSaiu(e)) {
       await db.envio.update({ where: { id: vaga.id }, data: { status: "FALHOU", erro } });
+      if (vaga.oferta) await db.oferta.deleteMany({ where: { id: vaga.oferta.id } });
       throw e;
     }
     // Pode ter saído: não repete sozinho, para ninguém receber em dobro.
@@ -260,6 +307,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
         criadoEm: em,
         porIa: opcoes.porIa,
         tokens: opcoes.tokens ?? null,
+        objecao: vaga.oferta ? null : opcoes.objecao,
         ...(fala ? { midia: "audio", midiaArquivo: fala.arquivo, transcricao: opcoes.audioPronto ? (opcoes.audioPronto.transcricao ?? null) : texto } : {}),
       },
       tx,
@@ -268,6 +316,10 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     // Uma pessoa ou um agente assumiu a conversa: a volta marcada pela IA não vale mais.
     if (!opcoes.porIa) await tx.negocio.update({ where: { id: n.id }, data: { retomarEm: null } });
     await avancarEtapa(n.id, "CONTATADO", autor, tx);
+    if (vaga.oferta) {
+      await tx.oferta.updateMany({ where: { id: vaga.oferta.id }, data: { eventoId: e.id, criadoEm: em } });
+      await registrarEvento({ negocioId: n.id, ...autor, tipo: "PROPOSTA", texto: textoDaOferta(vaga.oferta) }, tx);
+    } else if (manual) await anotarPrecoSeu(n.id, texto, tx);
     return e;
   });
   return { eventoId: evento.id, externoId: r.id, enviadaEm: evento.criadoEm, primeira };
@@ -338,7 +390,7 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   const n = await db.negocio.findFirst({
     where: { OR: [{ whatsappJid: m.destino }, ...(vs.length ? [{ whatsapp: { in: vs } }] : [])] },
     orderBy: { criadoEm: "asc" },
-    select: { id: true, whatsapp: true, whatsappJid: true, conversaPausada: true, etapa: true },
+    select: { id: true, whatsapp: true, whatsappJid: true, conversaPausada: true, etapa: true, motivoDescarte: true, retomarEm: true },
   });
   const quando = Number.isFinite(m.em.getTime()) && m.em.getTime() <= Date.now() ? m.em : new Date();
 
@@ -357,6 +409,7 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
       await tx.negocio.update({ where: { id: n.id }, data: { ...jid, retomarEm: null } });
       await tx.negocio.updateMany({ where: { id: n.id, contatadoEm: null }, data: { contatadoEm: quando } });
       await avancarEtapa(n.id, "CONTATADO", { agente: "CONVERSA" }, tx);
+      await anotarPrecoSeu(n.id, texto, tx);
     });
     return "gravada";
   }
@@ -374,6 +427,8 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   const pedido = pareceAutomatica(texto) ? null : pedidoExplicito(texto);
   const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
+  // A data marcada com uma pessoa continua valendo ("ok", "até quinta"), a não ser que ela volte na véspera ou no dia com outro assunto.
+  const mantemData = soConfirmou(texto) || (antes?.automatica === false && !!n.retomarEm && n.retomarEm.getTime() - quando.getTime() > 86_400_000);
   const evento = await db.$transaction(async (tx) => {
     // Chegou aqui depois de a IA ou a régua falar (áudio sendo transcrito): não foi respondida, então fica por último.
     const robo = automatica ? null : await tx.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, agente: true } });
@@ -381,9 +436,10 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
     const e = await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "RESPOSTA_RECEBIDA", texto: audio ? (audio.transcricao ?? "[áudio]") : m.texto, externoId: m.id, automatica, criadoEm: quandoFica, ...midia }, tx);
     await tx.negocio.update({
       where: { id: n.id },
-      data: { ...jid, ...(automatica ? { respostaAutomatica: true } : { retomarEm: null }), ...(pedido ? { conversaPausada: true } : {}) },
+      data: { ...jid, ...(automatica ? { respostaAutomatica: true } : mantemData ? {} : { retomarEm: null }), ...(pedido ? { conversaPausada: true } : {}) },
     });
-    if (!automatica) await avancarEtapa(n.id, "RESPONDEU", { agente: "CONVERSA" }, tx);
+    // Um "ok" à despedida de quem recusou não reabre a conversa.
+    if (!automatica && !(n.etapa === "DESCARTADO" && n.motivoDescarte === "sem_interesse" && soConfirmou(texto))) await avancarEtapa(n.id, "RESPONDEU", { agente: "CONVERSA" }, tx);
     if (pedido === "parar") await bloquearContato({ whatsapp: n.whatsapp ?? m.telefone, jid: m.destino }, "conversa", texto, tx);
     if (pedido) {
       const nota = { parar: TEXTO_PARAR, humano: "Pediu para falar com uma pessoa. Conversa parada.", duvida: "Talvez tenha pedido para parar. Conversa parada até você decidir." }[pedido];

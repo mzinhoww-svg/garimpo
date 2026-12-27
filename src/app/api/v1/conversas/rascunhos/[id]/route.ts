@@ -18,7 +18,7 @@ export const POST = rota<{ id: string }>(async (req, quem, { id }) => {
   }
   const texto = d.texto ?? r.texto;
   try {
-    const env = await enviarMensagem(r.negocioId, texto, autorDe(quem), { manual: quem.tipo === "painel", porIa: texto === r.texto, tokens: r.tokens, emAudio: d.audio });
+    const env = await enviarMensagem(r.negocioId, texto, autorDe(quem), { manual: quem.tipo === "painel", porIa: texto === r.texto, tokens: r.tokens, objecao: r.objecao, emAudio: d.audio });
     await db.evento.delete({ where: { id } });
     return ok({ enviada: env });
   } catch (e) {

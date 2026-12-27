@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import type { Resultado } from "@/components/cliente";
 import { confirmarPagamento, criarCobranca } from "@/lib/checkout";
+import { cobrar, naoCaiu } from "@/lib/cobrancas";
+import { desfazerOferta } from "@/lib/precos";
 import { salvarConversa } from "@/lib/config";
 import { EnvioBloqueado, enviarMensagem } from "@/lib/conversa";
 import { db } from "@/lib/db";
@@ -476,15 +478,16 @@ export async function novaCobranca(_: Resultado, f: FormData): Promise<Resultado
   if (!titulo) return { ok: false, mensagem: "Diga o que está sendo cobrado." };
   if (!Number.isFinite(valor) || valor < 100) return { ok: false, mensagem: "Valor mínimo: R$ 1,00." };
   try {
-    const c = await criarCobranca({
+    const negocioId = texto(f, "negocioId");
+    const nova = {
       titulo,
       valor,
       descricao: texto(f, "descricao") || null,
       email: texto(f, "email") || null,
       nomeCliente: texto(f, "nomeCliente") || null,
-      negocioId: texto(f, "negocioId") || null,
       validadeDias: Number(texto(f, "validade")) || 7,
-    });
+    };
+    const c = negocioId ? await cobrar({ ...nova, negocioId }, { nova: true }) : await criarCobranca(nova);
     revalidatePath("/cobrancas");
     if (c.negocioId) revalidatePath(`/negocios/${c.negocioId}`);
     return { ok: true, mensagem: `Link criado: ${c.link}`, dados: { link: c.link } };
@@ -497,6 +500,18 @@ export async function marcarPaga(id: string) {
   await exigirUsuario();
   await confirmarPagamento(id, "manual");
   revalidatePath("/cobrancas");
+}
+
+export async function pixNaoCaiu(id: string) {
+  await exigirUsuario();
+  await naoCaiu(id);
+  revalidatePath("/cobrancas");
+}
+
+export async function desfazerPreco(negocioId: string) {
+  await exigirUsuario();
+  await desfazerOferta(negocioId);
+  revalidatePath(`/negocios/${negocioId}`);
 }
 
 export async function cancelarCobranca(id: string) {

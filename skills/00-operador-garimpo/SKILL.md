@@ -21,7 +21,8 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 3. **Pesquisar antes de abordar** (skill 02). Anote o que achou: `POST /api/v1/negocios/{id}/notas`.
 4. **Gerar a prévia.** `GET /api/v1/modelos` → escolha o modelo que combina com o nicho → `POST /api/v1/previas { negocioId, modeloId, valores }`. Use o `link` devolvido.
 5. **Primeira mensagem** (skill 01): curta, sem pitch, sem preço. Envie por `POST /api/v1/conversas/enviar`. Respeite o 409: o sistema espaça as primeiras mensagens sozinho.
-6. **Fechou?** `POST /api/v1/cobrancas { titulo, valor, negocioId, email }` e mande o `link`. Quando pagar, o negócio vai para Fechado sozinho.
+6. **Preço?** Veja `preco` em `GET /api/v1/negocios/{id}`: `vigente` é o valor de agora e `proximo`, o desconto que pode ser oferecido se a pessoa disser que o preço impede. Escreva só esses valores; no prazo, escreva `[data e hora]` e o sistema preenche.
+   **Fechou?** `POST /api/v1/cobrancas { titulo, valor, negocioId, email }` com o valor em vigor e mande o `link`. Quando pagar, o negócio vai para Fechado sozinho.
 7. **Não quis?** `POST /api/v1/negocios/{id}/etapa { "etapa": "DESCARTADO", "motivo": "sem_interesse" }`.
 
 ## Erros do envio (409) e o que fazer
@@ -36,6 +37,7 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 | `consulta_falhou` | A consulta do número falhou. Tente de novo em alguns minutos; não marque como sem WhatsApp. |
 | `espacamento` | Espere até `liberaEm` para a próxima primeira mensagem. Pode responder conversas em andamento. |
 | `lista_negra` | Reescreva sem os termos de `violacoes` e confira de novo. Nunca contorne. |
+| `preco` | O texto cita um valor, porcentagem ou parcela que não pode sair agora. A mensagem do erro diz o valor em vigor. Reescreva. |
 | `pediu_parar` | O número pediu para não receber mensagens. Não envie nada, nem recadastre o negócio. |
 | `conversa_parada` | A pessoa pediu um humano, ficou em dúvida ou a conversa foi parada à mão. Não envie nada. |
 | `envio_incerto` | A mensagem pode ter saído. Não repita: peça ao dono para conferir no celular. |

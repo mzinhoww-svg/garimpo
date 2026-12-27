@@ -75,15 +75,29 @@ export function podeContornar(falas: Fala[], retomada = false): boolean {
   return !falas.slice(nossa + 1).some((f) => !f.nossa && limpo(f.texto) === limpo(ultima.texto));
 }
 
-/** "2027-01-05" → esse dia entre 10h e 11h30 (sábado e domingo vão para segunda). null = data que não serve. */
-export function diaDeRetomar(dia: string, agora = new Date()): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return null;
-  const d = new Date(`${dia}T15:00:00Z`);
-  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dia) return null;
+/** Até onde se marca uma volta. */
+export const RETOMAR_ATE_DIAS = 180;
+
+/**
+ * "2027-01-05" → esse dia entre 10h e 11h30 (sábado e domingo vão para segunda).
+ * "2027-01-05T16:00" → esse dia, nessa hora, mesmo que seja hoje. null = data que não serve.
+ */
+export function diaDeRetomar(quando: string, agora = new Date()): Date | null {
+  const m = quando.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::00)?)?$/);
+  if (!m) return null;
+  const d = new Date(`${m[1]}T15:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== m[1]) return null;
+  const teto = agora.getTime() + RETOMAR_ATE_DIAS * 86_400_000;
+  if (m[2]) {
+    const hora = Number(m[2]) + Number(m[3]) / 60;
+    const em = inicioDoDia(d).getTime() + hora * 3_600_000;
+    return hora >= 7 && hora < 21 && Number(m[3]) < 60 && em > agora.getTime() && em <= teto ? new Date(em) : null;
+  }
+  if (inicioDoDia(d).getTime() <= agora.getTime()) return null;
   const semana = d.getUTCDay();
   if (semana === 0 || semana === 6) d.setUTCDate(d.getUTCDate() + (semana === 6 ? 2 : 1));
   const inicio = inicioDoDia(d).getTime();
-  if (inicio <= agora.getTime() || inicio > agora.getTime() + 60 * 86_400_000) return null;
+  if (inicio > teto) return null;
   return new Date(inicio + (10 + Math.random() * 1.5) * 3_600_000);
 }
 
