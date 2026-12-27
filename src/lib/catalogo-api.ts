@@ -29,7 +29,7 @@ export const ROTAS: RotaApi[] = [
   { area: "previas", metodo: "PATCH", caminho: "/api/v1/previas/{id}", faz: "Muda o status da prévia. publicar=true põe (ou atualiza) no Cloudflare Pages e devolve o link de lá; publicar=false tira do ar. DESCARTADA também tira do ar.", corpo: { status: "RASCUNHO|ENVIADA|APROVADA|DESCARTADA", publicar: true } },
   // Conversas
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/situacao", faz: "Daria para enviar agora? Mostra a trava que bloqueia e o estado do WhatsApp.", consulta: { negocioId: "obrigatório" } },
-  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
+  { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/enviar", faz: "Envia pelo WhatsApp passando por todas as travas e pela lista negra. Erro 409 traz o motivo (pausado, modo_teste, limite_diario, espacamento, lista_negra, conversa_parada, pediu_parar, tem_site, limite_novos, fora_do_horario, consulta_falhou, envio_incerto…). envio_incerto: pode ter saído, não repita.", corpo: { negocioId: "…", texto: "Oi, Renata! Vi a marcenaria no Maps…" } },
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/novas", faz: "Respostas que chegaram desde um momento (para o agente responder). Automáticas vêm marcadas. Áudio vem com midia=\"audio\", transcricao e midiaUrl.", consulta: { desde: "ISO 8601 (padrão: 24 h atrás)", automaticas: "1 para incluir" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/audio", faz: "Envia nota de voz. JSON {negocioId, texto}: a Voz ligada (grátis, ElevenLabs, OpenAI) fala o texto. multipart {negocioId, gravacao}: manda um áudio gravado.", corpo: { negocioId: "…", texto: "Oi, Renata! Fiz uma prévia do site de vocês, posso te mandar?" } },
   { area: "conversas", metodo: "POST", caminho: "/api/v1/conversas/transcrever", faz: "Transcreve de novo um áudio recebido (Conexões → Transcrição).", corpo: { eventoId: "…" } },
@@ -53,6 +53,9 @@ export const ROTAS: RotaApi[] = [
   { area: "travas", metodo: "POST", caminho: "/api/v1/bloqueios", faz: "Inclui um número na lista de quem pediu para parar.", corpo: { numero: "65999990000", motivo: "pediu por telefone" } },
   { area: "travas", metodo: "GET", caminho: "/api/v1/avisos", faz: "Aviso no WhatsApp pessoal do dono: configuração e os últimos 30 avisos, com o estado de cada um." },
   { area: "travas", metodo: "PUT", caminho: "/api/v1/avisos", faz: "Liga, desliga ou muda o número dos avisos. testar=true manda uma mensagem de teste.", corpo: { ligado: true, numero: "65999990000", testar: true } },
+  // Régua
+  { area: "regua", metodo: "GET", caminho: "/api/v1/regua", faz: "Régua de comunicação: ligada ou não, limites e, de cada negócio, a próxima mensagem (sequência, passo, data) ou por que ela não sai." },
+  { area: "regua", metodo: "POST", caminho: "/api/v1/regua/{negocioId}", faz: "Mexe na régua de um negócio. pausar: segura. devolver: volta para a régua (também depois de alguém assumir a conversa). pular: marca o passo da vez como feito, sem enviar. Ligar a régua e aprovar textos é só no painel.", corpo: { acao: "pausar|devolver|pular" } },
   // Custos
   { area: "custos", metodo: "GET", caminho: "/api/v1/custos", faz: "Quanto a IA, a transcrição e a voz gastaram: por modelo, função, conversa, agente externo e dia.", consulta: { periodo: "hoje|7d|30d|mes" } },
   { area: "custos", metodo: "POST", caminho: "/api/v1/custos", faz: "O agente externo reporta o que gastou (soma na chave dele).", corpo: { modelo: "claude-sonnet-5-5", tokensEntrada: 12000, tokensSaida: 900, custoUsd: null, negocioId: "opcional", descricao: "respondi 3 leads" } },
@@ -96,6 +99,7 @@ export const AREAS: Record<string, string> = {
   cobrancas: "Links de pagamento no checkout ligado.",
   ia: "A IA interna que responde as conversas (rascunho ou automático) e a voz.",
   conexoes: "Chaves de checkout, WhatsApp, Rastro, e-mail, IA, transcrição e voz.",
+  regua: "Retomadas automáticas: quem não respondeu, viu a prévia ou sumiu.",
   travas: "Cada trava liga e desliga sozinha: pausa, modo teste, limites, horário, IA e teto de gasto.",
   custos: "Gasto com IA, transcrição e voz, e o que os agentes externos reportam.",
   sistema: "Ajustes gerais e senha.",

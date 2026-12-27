@@ -29,7 +29,11 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 | --- | --- |
 | `pausado` | Pare. Só prepare rascunhos e notas. |
 | `modo_teste` | O dono ainda está testando. Não tente outro número. |
-| `limite_diario` | Pare de enviar até amanhã. |
+| `limite_diario` | Pare de abrir conversas e de retomar até amanhã. Responder a quem escreveu por último continua liberado. |
+| `limite_novos` | Já saíram os contatos novos de hoje; o resto do limite é da régua. Volte amanhã. |
+| `fora_do_horario` | Espere o próximo horário de envio (dia útil, sem feriado). Responder a quem escreveu continua liberado. |
+| `tem_site` | O negócio já tem site próprio. Não envie: descarte com motivo `fora_do_perfil`. |
+| `consulta_falhou` | A consulta do número falhou. Tente de novo em alguns minutos; não marque como sem WhatsApp. |
 | `espacamento` | Espere até `liberaEm` para a próxima primeira mensagem. Pode responder conversas em andamento. |
 | `lista_negra` | Reescreva sem os termos de `violacoes` e confira de novo. Nunca contorne. |
 | `pediu_parar` | O número pediu para não receber mensagens. Não envie nada, nem recadastre o negócio. |

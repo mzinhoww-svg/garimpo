@@ -64,6 +64,12 @@ test("confirmação simples", () => {
 test("ramo pela categoria", () => {
   for (const [c, r] of [["Dentista", "dentista"], ["Clínica odontológica", "dentista"], ["Psicóloga", "psicologo"], ["Nutricionista", "nutricionista"], ["Hamburgueria", "comida"], ["Pizzaria", "comida"], ["Marcenaria", "outros"], [null, "outros"]]) assert.equal(ramoDe(c), r);
 });
+test("artigo antes do nome do negócio", () => {
+  const t = (n) => preencherTexto("página para a [negócio], a cara da [negócio]", { "negócio": n });
+  assert.equal(t("Clínica Sol"), "página para a Clínica Sol, a cara da Clínica Sol");
+  assert.equal(t("Dr. Caio"), "página para o Dr. Caio, a cara do Dr. Caio");
+  assert.equal(t("Caio Lima"), "página para Caio Lima, a cara de Caio Lima");
+});
 test("texto com buraco não sai, e lacuna inventada é apontada", () => {
   assert.equal(preencherTexto("Oi [negócio]: [link]", { "negócio": "Loja", link: "https://x" }), "Oi Loja: https://x");
   assert.equal(preencherTexto("Oi [negócio]: [link]", { "negócio": "Loja", link: null }), null);

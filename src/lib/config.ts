@@ -194,10 +194,12 @@ export type ConfigRegua = {
   intervaloMinSeg: number;
   intervaloMaxSeg: number;
   proximoToqueEm: string | null;
+  /** Religada depois de uma parada: os pedidos para parar de antes disso não contam de novo. */
+  contarDesde: string | null;
   /** Por que ela se desligou sozinha. */
   parada: { motivo: string; em: string } | null;
 };
-export const REGUA_PADRAO: ConfigRegua = { ligada: false, ligadaEm: null, revisar: 20, ritmo: [20, 30, 40], degrau: 0, novosPct: 30, intervaloMinSeg: 180, intervaloMaxSeg: 480, proximoToqueEm: null, parada: null };
+export const REGUA_PADRAO: ConfigRegua = { ligada: false, ligadaEm: null, revisar: 20, ritmo: [20, 30, 40], degrau: 0, novosPct: 30, intervaloMinSeg: 180, intervaloMaxSeg: 480, proximoToqueEm: null, contarDesde: null, parada: null };
 export const configRegua = (c: Cliente = db) => lerJson("regua", REGUA_PADRAO, c);
 export async function salvarRegua(c: Partial<ConfigRegua>, tx?: Prisma.TransactionClient) {
   if (tx) return gravar("regua", JSON.stringify({ ...(await configRegua(tx)), ...c }), tx);

@@ -154,10 +154,20 @@ export type Lacunas = Partial<Record<(typeof LACUNAS)[number], string | null>>;
 /** Lacunas do texto que não existem ("[nome]"). */
 export const lacunasEstranhas = (texto: string) => [...texto.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]).filter((l) => !(LACUNAS as readonly string[]).includes(l));
 
+/** "da Clínica", "do Studio" ou, sem pista no nome, "de João Silva". */
+function artigo(nome: string): "a" | "o" | "" {
+  const t = normalizar(nome);
+  if (/^(?:dra\b|a |as |clinica|casa|hamburgueria|pizzaria|lanchonete|padaria|academia|loja|odonto|policlinica|cantina|confeitaria|marcenaria|farmacia|oficina|barbearia)/.test(t) || /\bpsicologa\b/.test(t)) return "a";
+  if (/^(?:dr\b|o |os |consultorio|studio|estudio|instituto|espaco|restaurante|centro|atelie|cafe\b|bar\b|salao|laboratorio|emporio|hospital|grupo)/.test(t) || /\bpsicologo\b/.test(t)) return "o";
+  return "";
+}
+
 /** Preenche o texto; null se faltar algum valor (a mensagem nunca sai com buraco). */
 export function preencherTexto(texto: string, valores: Lacunas): string | null {
   let falta = false;
-  const t = texto.replace(/\[([^\]]*)\]/g, (_, l: string) => {
+  const g = artigo(valores["negócio"] ?? "");
+  const comArtigo = texto.replace(/\b(da|a) (?=\[negócio\])/g, (_, p: string) => (p === "da" ? `d${g || "e"} ` : g && `${g} `));
+  const t = comArtigo.replace(/\[([^\]]*)\]/g, (_, l: string) => {
     const v = valores[l as keyof Lacunas]?.trim();
     if (!v) falta = true;
     return v ?? "";

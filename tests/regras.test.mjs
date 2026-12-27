@@ -75,6 +75,6 @@ test("dia de retomar: de manhã, em dia útil, nunca hoje, no passado ou longe d
   assert.equal(dia("2027-01-02"), "2027-01-04", "sábado vai para segunda");
   assert.equal(dia("2027-01-03"), "2027-01-04", "domingo vai para segunda");
   for (const t of ["2026-12-20", "2027-06-01", "2027-02-30", "05/01/2027", ""]) assert.equal(dia(t), null, t);
-  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(diaDeRetomar("2027-01-05", agora)));
+  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Cuiaba", hour: "numeric", hour12: false }).format(diaDeRetomar("2027-01-05", agora)));
   assert.ok(h === 10 || h === 11, String(h));
 });

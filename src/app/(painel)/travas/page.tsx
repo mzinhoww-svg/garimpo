@@ -239,7 +239,7 @@ export default async function PaginaTravas() {
         <Fixa titulo="Lista negra" texto="Nenhum texto com termo proibido sai sem você marcar 'enviar mesmo assim'. Edite em Lista negra." />
         <Fixa titulo="Pediu para parar" texto='Quem diz "não tenho interesse" ou "pare de mandar" nunca mais recebe mensagem, nem à mão.' />
         <Fixa titulo="Pediu uma pessoa" texto="Quem pede para falar com gente sai da IA e vem para você." />
-        <Fixa titulo="Robô de atendimento" texto="Resposta automática (menu, ausência) nunca recebe resposta da IA." />
+        <Fixa titulo="Robô de atendimento" texto="Resposta automática (menu, ausência) não conta como resposta de gente. A IA tenta chegar a uma pessoa, no máximo 3 vezes." />
       </ul>
     </>
   );

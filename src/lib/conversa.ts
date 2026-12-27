@@ -78,7 +78,7 @@ async function esperaResposta(negocioId: string, c: Cliente) {
   return u?.tipo === "RESPOSTA_RECEBIDA";
 }
 
-async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = db): Promise<EnvioBloqueado | null> {
+async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = db, retomada = false): Promise<EnvioBloqueado | null> {
   const { lerExtras } = await import("@/lib/travas");
   const cfg = await configConversa(c);
   const t = await lerExtras(c);
@@ -89,7 +89,7 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
   if (n.etapa === "DESCARTADO") return new EnvioBloqueado("descartado", "Negócio descartado. Volte a etapa para conversar.");
   if (!n.whatsapp || n.semWhatsapp) return new EnvioBloqueado("sem_whatsapp", "Este negócio não tem WhatsApp.");
   if (cfg.somenteTeste && !mesmoNumero(n.whatsapp, cfg.numerosTeste)) return new EnvioBloqueado("modo_teste", "Modo teste ligado: só envia para os números de teste.");
-  const livre = manual || (await esperaResposta(n.id, c));
+  const livre = manual || (!retomada && (await esperaResposta(n.id, c)));
   if (primeira && !livre && temSiteProprio(n.site)) return new EnvioBloqueado("tem_site", `Este negócio já tem site (${n.site}). Se mesmo assim quiser falar com ele, envie pelo painel.`);
   if (!livre && !dentroDoHorario(t.horario)) return new EnvioBloqueado("fora_do_horario", `Fora do horário de envio (${t.horario.inicio} às ${t.horario.fim}, sem feriados). Mude em Travas.`);
   if (primeira) {
@@ -115,18 +115,18 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
  * sem desfazer a transação: no SQLite a conexão é uma só, e desfazer levaria
  * junto o que outra parte do sistema gravou no mesmo instante.
  */
-async function reservar(negocioId: string, manual: boolean, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean }> {
+async function reservar(negocioId: string, manual: boolean, retomada = false, conferir?: OpcoesEnvio["conferir"]): Promise<EnvioBloqueado | { id: string; primeira: boolean }> {
   return db.$transaction(
     async (tx) => {
       await trancarEnvio(tx);
       const n = await carregar(negocioId, tx);
       if (!n) return new EnvioBloqueado("nao_encontrado", "Negócio não encontrado.");
       const primeira = n._count.eventos === 0;
-      const b = await travas(n, primeira, manual, tx);
+      const b = await travas(n, primeira, manual, tx, retomada);
       if (b) return b;
       const andou = await conferir?.(tx);
       if (andou) return new EnvioBloqueado("conversa_andou", andou);
-      const resposta = await esperaResposta(negocioId, tx);
+      const resposta = !retomada && (await esperaResposta(negocioId, tx));
       if (primeira && !manual && !resposta) {
         const { lerExtras } = await import("@/lib/travas");
         if ((await lerExtras(tx)).espacamento) {
@@ -169,6 +169,8 @@ export type OpcoesEnvio = {
   tokens?: number | null;
   /** Áudio gravado no navegador (já em ogg/opus): vai como nota de voz, sem gerar voz. */
   audioPronto?: { audio: Buffer; mime: string; ptt?: boolean; transcricao?: string | null } | null;
+  /** Retomada da régua: conta no limite por dia mesmo se a pessoa escreveu por último ("ok"). */
+  retomada?: boolean;
   /** Última conferência, já com a vaga trancada. Devolve por que não enviar, ou null. */
   conferir?: (c: Prisma.TransactionClient) => Promise<string | null>;
 };
@@ -179,7 +181,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
   const n = await carregar(negocioId);
   if (!n) throw new EnvioBloqueado("nao_encontrado", "Negócio não encontrado.");
   // Recusa cedo, sem gastar voz nem consulta. Quem vale é a conferência de reservar().
-  const b = await travas(n, n._count.eventos === 0, manual);
+  const b = await travas(n, n._count.eventos === 0, manual, db, opcoes.retomada);
   if (b) throw b;
 
   if (!opcoes.ignorarListaNegra) {
@@ -220,7 +222,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     }
   }
 
-  const vaga = await reservar(n.id, manual, opcoes.conferir);
+  const vaga = await reservar(n.id, manual, opcoes.retomada, opcoes.conferir);
   if (vaga instanceof EnvioBloqueado) throw vaga;
   const { primeira } = vaga;
 
