@@ -330,7 +330,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                   <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-[14px]">
                     <span className="min-w-0 flex-1 truncate">{c.titulo}</span>
                     <span className="num">{brl(c.valor)}</span>
-                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : c.status === "CANCELADA" ? "selo-erro" : "selo-alerta"}`}>{c.status.toLowerCase()}</span>
+                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : ["CANCELADA", "SUBSTITUIDA", "EXPIRADA"].includes(c.status) ? "" : "selo-alerta"}`}>{{ ABERTA: "aguardando", PENDENTE: "processando", PAGA: "paga", CANCELADA: "cancelada", SUBSTITUIDA: "trocada", EXPIRADA: "vencida" }[c.status] ?? c.status.toLowerCase()}</span>
                     <Copiar texto={`${base}/pagar/${c.token}`} rotulo="Link" />
                   </li>
                 ))}

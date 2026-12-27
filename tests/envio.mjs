@@ -673,7 +673,9 @@ try {
     assert.equal(rs.filter((r) => r.status === 200).length, 1, JSON.stringify(rs.map((r) => r.erro)));
     assert.equal(ofertas(n).length, 2);
     assert.equal((await api("POST", "/cobrancas", { titulo: "Site", valor: 80000, negocioId: n.id })).erro, "preco");
-    assert.equal((await api("POST", "/cobrancas", { titulo: "Site", valor: 100000, negocioId: n.id })).status, 201);
+    const pix = await Promise.all([1, 2, 3].map(() => api("POST", "/cobrancas", { titulo: "Site", valor: 100000, negocioId: n.id })));
+    assert.deepEqual(pix.map((r) => r.status), [201, 201, 201]);
+    assert.equal(cobrancas(n).length, 1, "duplicou o Pix");
   });
   await prova("quer fechar: sai um Pix no valor em vigor, que vence com a oferta; vencida, volta ao cheio", async () => {
     const n = await comProposta();
@@ -687,8 +689,16 @@ try {
     await conversa(n, "manda de novo?", { acao: "cobrar", mensagem: "Claro." });
     assert.equal(cobrancas(n).length, 1, "duplicou o Pix");
     db.prepare("update Oferta set validaAte=? where negocioId=? and degrau=1").run(noBanco(60_000), n.id);
-    await conversa(n, "agora vai, manda", { acao: "cobrar", mensagem: "Segue." });
-    assert.deepEqual(cobrancas(n).map((x) => [x.valor, x.status]), [[100000, "CANCELADA"], [120000, "ABERTA"]]);
+    let v = 0;
+    const aviso = await conversa(n, "agora vai, manda", () => (v++ ? diz("O prazo do desconto passou, e agora fica em R$ 1.200. Seguimos?") : { acao: "cobrar", mensagem: "Segue." }));
+    assert.match(aviso, /1\.200/); assert.equal(cobrancas(n).length, 1, "cobrou outro valor sem avisar");
+    const segundo = await conversa(n, "tá, pode mandar", { acao: "cobrar", mensagem: "Combinado, R$ 1.200." });
+    assert.match(segundo, /Valor: R\$ 1\.200/);
+    assert.deepEqual(cobrancas(n).map((x) => [x.valor, x.status]), [[100000, "SUBSTITUIDA"], [120000, "ABERTA"]]);
+    // A pessoa pagou o link antigo: o dinheiro entrou, então vale, e o outro link sai do ar.
+    assert.equal((await api("PATCH", `/cobrancas/${c.id}`, { status: "PAGA" })).cobranca.status, "PAGA");
+    assert.deepEqual(cobrancas(n).map((x) => x.status), ["PAGA", "SUBSTITUIDA"]);
+    assert.equal((await ficha(n)).etapa, "FECHADO");
   });
   await prova("Pix: sem o seu Não caiu nada sai; com ele, uma ajuda; venceu, avisa e fica com você", async () => {
     const n = await comProposta();
@@ -722,7 +732,9 @@ try {
   await prova("me chama na quinta: agenda, suspende a régua e retoma no dia", async () => {
     const n = await comProposta();
     await conversa(n, "agora não, me chama outro dia", { acao: "retomar", em: daqui(9), mensagem: "Combinado!" });
-    assert.ok(new Date((await ficha(n)).retomarEm) > new Date(Date.now() + 7 * DIA));
+    const marcada = (await ficha(n)).retomarEm;
+    assert.ok(new Date(marcada) > new Date(Date.now() + 7 * DIA));
+    for (const t of ["ok, obrigado", "certo, e vocês atendem sábado?"]) { await conversa(n, t, { acao: "aguardar" }, false); assert.equal((await ficha(n)).retomarEm, marcada, `"${t}" apagou a data`); }
     envelhecer(n, 5);
     assert.equal((await naFila(n)).estado, "ESPERA");
     resposta = diz("Oi! Ficamos de falar hoje. Seguimos com a página?");
@@ -733,6 +745,21 @@ try {
     assert.match(pedidosIa[0], /CHEGOU O DIA QUE A PESSOA PEDIU/); assert.doesNotMatch(pedidosIa[0], /ATENDIMENTO AUTOMÁTICO, NÃO/);
     await dorme(2000);
     assert.equal((await ficha(n)).retomarEm, null);
+  });
+  await prova("agora não, sem data: oito semanas; data que não serve volta para a IA", async () => {
+    const n = await comProposta();
+    let v = 0;
+    const t = await conversa(n, "me chama hoje mais tarde", () => (v++ ? { acao: "retomar", mensagem: "Combinado!" } : { acao: "retomar", em: "2020-01-01", mensagem: "Te chamo hoje." }));
+    assert.equal(t, "Combinado!"); assert.equal(v, 2);
+    const dias = (new Date((await ficha(n)).retomarEm) - Date.now()) / DIA;
+    assert.ok(dias > 54 && dias < 59, String(dias));
+  });
+  await prova("modo rascunho: quem recusou sai na hora, sem esperar a aprovação", async () => {
+    const n = await comProposta();
+    await api("PUT", "/conversas/ia", { modo: "rascunho" });
+    await conversa(n, "não vou querer", { acao: "encerrar", mensagem: "Sem problema!" }, false);
+    await api("PUT", "/conversas/ia", { modo: "automatico" });
+    assert.ok(await ate(async () => (await ficha(n)).etapa === "DESCARTADO"));
   });
   await prova("recusou: encerra e um ok não reabre; número errado não recebe mais nada", async () => {
     const n = await comProposta();

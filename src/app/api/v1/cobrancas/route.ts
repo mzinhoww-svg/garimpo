@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { corpo, ErroApi, ok, rota } from "@/lib/api";
 import { criarCobranca } from "@/lib/checkout";
+import { cobrar, vencimentoDoPix } from "@/lib/cobrancas";
 import { configPrecos, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { precoDoNegocio } from "@/lib/precos";
@@ -23,10 +24,11 @@ export const POST = rota(async (req, quem) => {
   if (d.negocioId && quem.tipo !== "painel" && (await configPrecos()).ligado) {
     const { vigente } = await precoDoNegocio(d.negocioId);
     if (d.valor !== vigente.valor) throw new ErroApi(409, "preco", `O valor em vigor deste negócio é ${reais(vigente.valor)} (${vigente.valor} centavos). Outro valor, só pelo painel.`);
-    if (vigente.validaAte && vigente.validaAte.getTime() < Date.now() + d.validadeDias * 86_400_000) expiraEm = vigente.validaAte;
+    expiraEm = vencimentoDoPix(vigente.validaAte, d.validadeDias * 86_400_000);
   }
   try {
-    const c = await criarCobranca({ ...d, expiraEm, agenteNome: quem.tipo === "chave" ? quem.nome : null }, req);
+    const nova = { ...d, expiraEm, agenteNome: quem.tipo === "chave" ? quem.nome : null };
+    const c = d.negocioId ? await cobrar({ ...nova, negocioId: d.negocioId }, { nova: quem.tipo === "painel", req }) : await criarCobranca(nova, req);
     return ok({ cobranca: { id: c.id, token: c.token, status: c.status, valor: c.valor, provedor: c.provedor }, link: c.link }, 201);
   } catch (e) {
     throw new ErroApi(400, "checkout_falhou", e instanceof Error ? e.message : String(e));

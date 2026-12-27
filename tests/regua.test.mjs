@@ -95,6 +95,7 @@ const casos = [
   ["já lembrou: espera o vencimento", { ...pix({ naoCaiuEm: d("2027-01-08T09:00") }), toques: [toque("PIX", 2, "2027-01-07T10:00", "c1")] }, "ESPERA", "2027-01-08T12:00"],
   ["venceu: com você", pix({}), "VOCE", "2027-01-09T12:00"],
   ["venceu e devolvida: segue na proposta", { ...pix({}), devolvidaEm: d("2027-01-11T09:00") }, "PROPOSTA 1 2027-01-12", "2027-01-11T12:00"],
+  ["disse que pagou depois do Não caiu: espera outro", (() => { const x = pix({ naoCaiuEm: d("2027-01-05T09:00") }); return { ...x, falas: [...x.falas, dela("2027-01-05T09:30", "paguei agora, segue comprovante"), nossa("2027-01-05T09:32", "IA")] }; })(), "ESPERA", "2027-01-06T09:00"],
   ["Pix pelo provedor não precisa de confirmação", pix({ confirmar: false }), "PIX 1 2027-01-05", "2027-01-05T09:00"],
   ["escreveu sobre o Pix: falta a nossa resposta", { ...pix({}), falas: [...CONVERSA, dela("2027-01-05T09:00", "não abriu aqui")] }, "VOCE", "2027-01-05T10:00"],
 ];
@@ -102,8 +103,8 @@ for (const [nome, x, esperado, agora] of casos) test(nome, () => assert.equal(re
 
 test("adiada: não antes da hora marcada", () => assert.equal(plano({ adiadaAte: d("2027-01-08T15:00") }).quando.getTime(), d("2027-01-08T15:00").getTime()));
 test("confirmação simples", () => {
-  for (const t of ["ok", "Ok!", "👍", "blz", "Obrigada!", "[figurinha]"]) assert.ok(soConfirmou(t), t);
-  for (const t of ["ok, quanto custa?", "sim", "?", "pode mandar", "não", "oi"]) assert.ok(!soConfirmou(t), t);
+  for (const t of ["ok", "Ok!", "👍", "blz", "Obrigada!", "[figurinha]", "ok, obrigado", "tá bom, obrigada", "combinado", "perfeito", "ok 👍", "blz valeu", "certo, até quinta", "obrigada, sucesso!", "Tá ótimo, até lá", "combinado então, boa tarde"]) assert.ok(soConfirmou(t), t);
+  for (const t of ["ok, quanto custa?", "sim", "?", "pode mandar", "não", "oi", "fechado", "ok, pode mandar", "certo, mas é caro", "obrigada, não quero"]) assert.ok(!soConfirmou(t), t);
 });
 test("ramo pela categoria", () => {
   for (const [c, r] of [["Dentista", "dentista"], ["Clínica odontológica", "dentista"], ["Psicóloga", "psicologo"], ["Nutricionista", "nutricionista"], ["Hamburgueria", "comida"], ["Pizzaria", "comida"], ["Marcenaria", "outros"], [null, "outros"]]) assert.equal(ramoDe(c), r);

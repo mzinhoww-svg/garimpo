@@ -107,12 +107,20 @@ export type Plano =
   /** VOCE: está com o dono. ESPERA: volta sozinha. FIM: terminou. DESCARTAR: acabou sem resposta. FORA: a régua não cuida. */
   | { estado: "VOCE" | "ESPERA" | "FIM" | "DESCARTAR" | "FORA" | "PAUSADA"; motivo: string };
 
+const CONFIRMA = new RegExp(
+  `^(?:(?:${[
+    "ok(?:ay|k*)", "ok", "blz", "beleza", "certo", "certinho", "ta(?: bom| certo| otimo)?", "esta bom", "tudo (?:bem|certo)", "entendi", "combinado", "perfeito", "otimo", "maravilha", "joia", "show(?: de bola)?", "legal", "entao", "igualmente",
+    "muito", "obrigad[oa]", "obg", "vlw", "valeu", "agradeco", "(?:muito )?sucesso(?: (?:para|pra) (?:voce|voces|ti))?", "abracos?", "bo[am] (?:dia|tarde|noite|semana|fim de semana|trabalho)",
+    "ate (?:mais|logo|breve|la|depois|amanha|segunda|terca|quarta|quinta|sexta)(?: feira)?",
+  ].join("|")}) ?)+$`,
+);
+
 /** "ok", 👍 ou figurinha: respondeu, mas não abriu assunto. */
 export function soConfirmou(texto: string): boolean {
   const t = normalizar(texto).trim();
   if (/^\[(?:figurinha|sticker|reacao)[^\]]*\]$/.test(t)) return true;
   if (t && !/[\p{L}\p{N}?]/u.test(t)) return true;
-  return /^(?:ok(?:ay|k*)?|blz|beleza|certo|ta(?: bom| certo)?|tudo bem|entendi|obrigad[oa]|obg|vlw|valeu|show|legal)[\s!.,]*$/.test(t);
+  return CONFIRMA.test(t.replace(/[^\p{L}\p{N}?]+/gu, " ").trim());
 }
 
 export const chaveDe = (p: { sequencia: string; passo: number; ciclo: string }) => `${p.sequencia}/${p.passo}/${p.ciclo}`;
@@ -128,7 +136,9 @@ function planejarPix(c: NonNullable<Fatos["cobranca"]>, f: Fatos, nossa: Date, h
   const passo = feitos.some((t) => t.passo === 2) ? 3 : feitos.length || agora >= lembrete || ajuda >= lembrete ? 2 : 1;
   const quando = passo === 1 ? ajuda : lembrete;
   if (passo === 3 || quando >= c.expiraEm) return { estado: "ESPERA", motivo: "Aguardando o pagamento até o vencimento." };
-  const desde = Math.max(c.criadaEm.getTime(), ...feitos.map((t) => t.em.getTime()));
+  // Quem escreveu depois do "Não caiu" pode ter pago: precisa de outro.
+  const gente = f.falas.findLast((x) => !x.nossa && !x.automatica);
+  const desde = Math.max(c.criadaEm.getTime(), gente?.em.getTime() ?? 0, ...feitos.map((t) => t.em.getTime()));
   if (c.confirmar && !(c.naoCaiuEm && c.naoCaiuEm.getTime() > desde)) return { estado: "ESPERA", motivo: "Falta você dizer, em Cobranças, se o Pix caiu." };
   return agendar("PIX", passo, c.id, quando);
 }

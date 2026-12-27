@@ -35,10 +35,17 @@ export const textoDaOferta = (o: { degrau: number; valor: number; validaAte: Dat
 export async function anotarPrecoSeu(negocioId: string, texto: string, c: Cliente = db) {
   const cfg = await configPrecos(c);
   if (!cfg.ligado) return;
-  const s = await precoDoNegocio(negocioId, c);
-  const o = precoDitoPorVoce(texto, cfg, s.feito);
+  const o = precoDitoPorVoce(texto, cfg);
   if (!o) return;
-  await registrarOferta({ negocioId, ...o, validaAte: null, origem: "VOCE" }, c);
+  const s = await precoDoNegocio(negocioId, c);
+  if (o === "duvida") {
+    await registrarEvento({ negocioId, agente: "VOCE", tipo: "NOTA", texto: `Você citou um valor, e não deu para saber se é o preço deste negócio. Para o sistema, vale ${reais(s.vigente.valor)}. Se for outro, escreva só o valor combinado numa mensagem à pessoa.` }, c);
+    return;
+  }
+  if (o.valor === s.vigente.valor && s.feito >= 0 && !s.vigente.validaAte) return;
+  // Você pode manter um preço que já tinha vencido: a mesma linha volta a valer, sem prazo.
+  const dados = { ...o, validaAte: null, origem: "VOCE" as const };
+  await c.oferta.upsert({ where: { negocioId_degrau: { negocioId, degrau: o.degrau } }, create: { negocioId, ...dados }, update: { ...dados, criadoEm: new Date() } });
   await registrarEvento({ negocioId, agente: "VOCE", tipo: "PROPOSTA", texto: textoDaOferta({ ...o, validaAte: null }) }, c);
 }
 

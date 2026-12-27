@@ -4,7 +4,7 @@ import { corpo, ErroApi, ok, rota } from "@/lib/api";
 import { enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { precoDoNegocio } from "@/lib/precos";
-import { diaDeRetomar } from "@/lib/regras";
+import { diaDeRetomar, RETOMAR_ATE_DIAS } from "@/lib/regras";
 import { normalizarNumero } from "@/lib/telefone";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ export const PATCH = rota<{ id: string }>(async (req, _, { id }) => {
   const dados: Record<string, unknown> = { ...d };
   if (d.retomarEm) {
     const em = diaDeRetomar(d.retomarEm);
-    if (!em) throw new ErroApi(400, "data_invalida", "Mande retomarEm como AAAA-MM-DD, de amanhã até 60 dias.");
+    if (!em) throw new ErroApi(400, "data_invalida", `Mande retomarEm como AAAA-MM-DD (de amanhã até ${RETOMAR_ATE_DIAS} dias) ou AAAA-MM-DDTHH:MM, entre 7h e 21h.`);
     dados.retomarEm = em;
   }
   if (d.whatsapp !== undefined) {

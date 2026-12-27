@@ -17,6 +17,7 @@ const STATUS: Record<string, { nome: string; cor: string }> = {
   PENDENTE: { nome: "Processando", cor: "selo-info" },
   PAGA: { nome: "Paga", cor: "selo-ok" },
   CANCELADA: { nome: "Cancelada", cor: "selo-erro" },
+  SUBSTITUIDA: { nome: "Trocada por outra", cor: "" },
   EXPIRADA: { nome: "Vencida", cor: "selo-erro" },
 };
 
@@ -93,16 +94,17 @@ export default async function Cobrancas() {
           {lista.map((c) => {
             const st = STATUS[c.status] ?? { nome: c.status, cor: "" };
             const aberta = c.status !== "PAGA" && c.status !== "CANCELADA";
+            const valendo = c.status === "ABERTA" || c.status === "PENDENTE";
             const direto = c.provedor === "pix_manual";
             return (
               <li key={c.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
                 <Avatar nome={c.nomeCliente ?? c.negocio?.nome ?? c.titulo} tamanho={40} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[65%] flex-1 sm:min-w-0">
                   <p className="truncate text-[15px] font-semibold">{c.titulo}</p>
                   <p className="truncate text-[13px] text-tinta-3">
                     {[c.nomeCliente, c.negocio?.nome, NOME_PROVEDOR[c.provedor], c.agenteNome && `por ${c.agenteNome}`, quando(c.criadoEm)].filter(Boolean).join(" · ")}
                   </p>
-                  {aberta && direto && c.negocio && (
+                  {valendo && direto && c.negocio && (
                     <p className="text-[13px] text-tinta-3">{c.naoCaiuEm ? `Você disse que não caiu em ${dataHora(c.naoCaiuEm)}. A régua pode lembrar a pessoa.` : "O Pix caiu? Sem a sua resposta, a régua não fala do pagamento."}</p>
                   )}
                 </div>
@@ -115,7 +117,7 @@ export default async function Cobrancas() {
                       <form action={marcarPaga.bind(null, c.id)}>
                         <button className="btn btn-fantasma btn-sm">{direto ? "Caiu" : "Marcar paga"}</button>
                       </form>
-                      {direto && c.negocio && c.status !== "EXPIRADA" && (
+                      {direto && c.negocio && valendo && (
                         <form action={pixNaoCaiu.bind(null, c.id)}>
                           <button className="btn btn-fantasma btn-sm">Não caiu</button>
                         </form>

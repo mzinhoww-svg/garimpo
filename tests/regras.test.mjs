@@ -75,7 +75,12 @@ test("dia de retomar: de manhã, em dia útil, nunca hoje, no passado ou longe d
   assert.equal(dia("2027-01-05"), "2027-01-05");
   assert.equal(dia("2027-01-02"), "2027-01-04", "sábado vai para segunda");
   assert.equal(dia("2027-01-03"), "2027-01-04", "domingo vai para segunda");
-  for (const t of ["2026-12-20", "2027-06-01", "2027-02-30", "05/01/2027", ""]) assert.equal(dia(t), null, t);
+  for (const t of ["2026-12-20", "2026-12-26", "2027-08-01", "2027-02-30", "05/01/2027", ""]) assert.equal(dia(t), null, t);
+  const exato = (t) => diaDeRetomar(t, agora)?.toISOString() ?? null;
+  assert.equal(exato("2026-12-26T16:00"), "2026-12-26T20:00:00.000Z", "hoje, com hora");
+  assert.equal(exato("2026-12-28T09:30"), "2026-12-28T13:30:00.000Z");
+  for (const t of ["2026-12-26T10:00", "2026-12-28T03:00", "2026-12-28T25:00"]) assert.equal(exato(t), null, t);
+  assert.ok(dia("2027-04-12"), "abril serve");
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Cuiaba", hour: "numeric", hour12: false }).format(diaDeRetomar("2027-01-05", agora)));
   assert.ok(h === 10 || h === 11, String(h));
 });

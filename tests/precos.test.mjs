@@ -68,12 +68,12 @@ test("valor proposto em conversa solta", () => {
   assert.deepEqual(valoresCitados("consigo 1.100 no pix"), [110000]);
   assert.deepEqual(valoresCitados("dia 30/12/2026, das 14:00 às 15h"), []);
 });
-test("preço dito por você: o menor da faixa, no degrau certo", () => {
-  assert.deepEqual(precoDitoPorVoce("De R$ 1.200 por R$ 900", C, 0), { degrau: 2, valor: 90000 });
-  assert.deepEqual(precoDitoPorVoce("sai por mil reais", C, 0), { degrau: 1, valor: 100000 });
-  assert.equal(precoDitoPorVoce("sai por mil reais", C, 1), null);
-  assert.equal(precoDitoPorVoce("a hospedagem custa R$ 40", C, -1), null);
-  assert.equal(precoDitoPorVoce("bom dia", C, -1), null);
+test("preço dito por você: só quando não há dúvida de qual é", () => {
+  assert.deepEqual(precoDitoPorVoce("De R$ 1.200 por R$ 900", C), { degrau: 2, valor: 90000 });
+  assert.deepEqual(precoDitoPorVoce("sai por mil reais", C), { degrau: 1, valor: 100000 });
+  assert.deepEqual(precoDitoPorVoce("Tudo bem, mantenho os R$ 1.000 pra você", C), { degrau: 1, valor: 100000 });
+  for (const t of ["a hospedagem custa R$ 40", "bom dia", "tenho 900 clientes"]) assert.equal(precoDitoPorVoce(t, C), null, t);
+  for (const t of ["Não consigo por R$ 600, o mínimo é R$ 1.000", "O concorrente cobra R$ 800, mas o meu é R$ 1.200", "A hospedagem fica R$ 600 por ano, por fora", "Não faço por R$ 600"]) assert.equal(precoDitoPorVoce(t, C), "duvida", t);
 });
 test("desconto seu, sem prazo, continua valendo quando uma oferta posterior vence", () => assert.equal(sit([oferta(0, "2027-01-04T10:00"), oferta(1, "2027-01-04T11:00"), oferta(2, "2027-01-04T12:00", "2027-01-05T12:00")]).vigente.valor, 100000));
 test("prazo: preenche a lacuna, acrescenta quando falta, não repete", () => {
@@ -89,3 +89,28 @@ test("o que a IA lê do preço", () => {
   const um = precoParaIa(C, sit([oferta(0, "2027-01-04T10:00")], "2027-01-05T10:00"), true);
   assert.match(um, /R\$ 1\.000/); assert.doesNotMatch(um, /R\$ 800|R\$ 600/); assert.match(um, /"cobrar"/);
 });
+
+const escapam = [
+  "Consigo fazer a 900", "Fecho 700", "Pode ser 750?", "Deixo em 900", "Baixo para 800", "O valor cai para 700", "Rola 800?", "Consigo os 1000", "800 no pix", "1000,00 no pix", "o valor seria 800", "Valor: 800", "preço: 800", "investimento de 800", "fazemos por 850 mesmo", "1,1 mil", "0,9k", "700 paus",
+  "Te dou 200 de desconto", "desconto de 300", "Tiro 200 do valor", "Te dou 20%", "10% no pix", "20 por cento", "2 vezes sem juros", "em duas vezes", "50% agora e 50% na entrega", "entrada de 300 e o resto depois", "metade agora e metade depois", "50 por mês", "hospedagem grátis no primeiro ano", "Consigo 800 nesse caso",
+];
+test("formas comuns de dizer preço, desconto e parcela não passam", () => {
+  for (const t of escapam) assert.ok(lerPreco(t, C, sit([])).problema, t);
+});
+test("número que não é dinheiro continua passando", () => {
+  for (const t of ["(65) 99622-7110", "65 99622 7110", "CEP 78000-000", "Rua 13 de Junho, 1200, sala 300", "atende das 08:00 às 18:00", "24/7", "nota 5 e 320 ótimas avaliações", "10 mil seguidores", "80% das pessoas procuram no Google", "100% pronto", "3x mais pedidos", "2 vezes por semana", "voltamos em 2027.", "o exemplo é gratuito", "https://x.pages.dev/800", "fica pronto em até 7 dias", "uma semana", "duas fotos e três cores"]) assert.equal(lerPreco(t, C, sit([])).problema, null, t);
+});
+test("prazo inventado não sai; o da oferta sai", () => {
+  const s = sit([oferta(0, "2027-01-04T10:00"), oferta(1, "2027-01-05T11:00", "2027-01-07T11:00")], "2027-01-06T10:00");
+  for (const t of ["R$ 1.000 até sexta às 18h. Fechamos?", "R$ 1.000 só até hoje à noite", "R$ 1.000 até amanhã", "R$ 1.000 até 09/01 às 11h", "R$ 1.000 válido por 24 horas", "R$ 1.200 e fica pronto em 2 dias", "Fica no ar em 24h"]) assert.ok(lerPreco(t, C, s).problema, t);
+  for (const t of ["R$ 1.000 vale até 07/01 às 11h", "R$ 1.000 até [data e hora]", "R$ 1.000, no ar em até 7 dias", "R$ 1.000. Pronto em uma semana.", "Te respondo até amanhã"]) assert.equal(lerPreco(t, C, s).problema, null, t);
+  assert.equal(lerPreco("Valor: R$ 1.000. Vale até 08/01 às 9h.", C, s, undefined, [d("2027-01-08T09:00")]).problema, null);
+});
+test("quem já ouviu o preço não muda quando o preço cheio muda", () => {
+  const novo = { ...C, degraus: [{ valor: 150000, horas: null }, ...C.degraus.slice(1)] };
+  const s = situacaoDoPreco(novo, [oferta(0, "2027-01-04T10:00")], d("2027-01-05T10:00"), d("2027-01-06T12:00"));
+  assert.equal(s.vigente.valor, 120000);
+  assert.ok(lerPreco("Fica R$ 1.500", novo, s).problema);
+  assert.equal(lerPreco("Fica R$ 1.200", novo, s).problema, null);
+});
+test("quantidade não vira proposta de preço", () => assert.deepEqual(valoresCitados("tenho 850 clientes e 700 seguidores"), []));
