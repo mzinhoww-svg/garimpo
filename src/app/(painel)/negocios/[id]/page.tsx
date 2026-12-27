@@ -3,7 +3,7 @@ import { AtSign, Cloud, ExternalLink, Globe, MapPin, Phone, Star, UserRound } fr
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { anotar, apagarNegocio, criarPrevia, desfazerPreco, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
+import { anotar, anotarLigacao, apagarNegocio, criarPrevia, desfazerPreco, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
@@ -243,6 +243,14 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
               <Form acao={anotar.bind(null, n.id)} limparAoSalvar className="mb-5 flex gap-2">
                 <input name="texto" className="campo" placeholder="Anotar algo sobre este negócio" />
                 <Enviar className="btn btn-linha">Anotar</Enviar>
+              </Form>
+              <Form acao={anotarLigacao.bind(null, n.id)} limparAoSalvar className="mb-5">
+                <p className="mb-2 text-[13px] text-tinta-3">Ligou para este negócio?</p>
+                <div className="flex flex-wrap gap-2">
+                  <input name="texto" maxLength={1000} className="campo min-w-0 flex-1 basis-[220px]" placeholder="O que foi falado (opcional)" aria-label="O que foi falado na ligação" />
+                  <Enviar name="atendeu" value="1" className="btn btn-linha">Atendeu</Enviar>
+                  <Enviar name="atendeu" value="0" className="btn btn-linha">Não atendeu</Enviar>
+                </div>
               </Form>
               <ol className="relative ml-1.5 border-l border-linha">
                 {n.eventos.map((e) => (

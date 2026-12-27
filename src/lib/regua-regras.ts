@@ -284,7 +284,7 @@ export const TEXTOS: Record<Sequencia, { A: string; B: string }[]> = {
     { A: "Oi! Faz um tempo que falamos sobre a página da [negócio]. Atualizei o exemplo: [link atualizado]. Ainda faz sentido?", B: "Oi! Vocês chegaram a resolver a página da [negócio] ou isso ainda está na lista?" },
   ],
   SEM_RESPOSTA: [
-    { A: "Oi! Deixei pronto um exemplo de página da [negócio], [destaque do ramo]. Posso mandar o link?", B: "Oi! Este é o exemplo de página que montei para a [negócio]: [link]. Ficou com a cara de vocês?" },
+    { A: "Oi! O exemplo de página da [negócio] está no ar, [destaque do ramo]: [link]. O que você achou?", B: "Oi! Este é o exemplo de página que montei para a [negócio]: [link]. Ficou com a cara de vocês?" },
     { A: "Vou encerrar por aqui para não encher seu WhatsApp. Se quiser ver o exemplo da [negócio] depois, é só me chamar.", B: "Posso arquivar o exemplo da [negócio] ou você ainda quer dar uma olhada?" },
   ],
   VIU_PREVIA: [
@@ -294,9 +294,15 @@ export const TEXTOS: Record<Sequencia, { A: string; B: string }[]> = {
   ],
   SUMIU: [
     { A: "Sobre [último assunto], ficou alguma dúvida que eu possa resolver?", B: "Fiquei pensando em [último assunto]. Hoje, como vocês resolvem isso aí?" },
-    { A: "Para ficar mais fácil de visualizar: [link]. É esse caminho que você imaginava?", B: "Quer que eu grave um áudio curto explicando como funcionaria na [negócio]?" },
+    { A: "Para ficar mais fácil de visualizar: [link]. É esse caminho que você imaginava?", B: "Posso te explicar em poucas linhas como funcionaria na [negócio]?" },
     { A: "Imagino que a correria esteja grande. Prefere que eu volte a falar em outro mês?", B: "Vou parar por aqui para não incomodar. Quando quiser retomar, o exemplo da [negócio] está guardado." },
   ],
+};
+
+/** Textos de fábrica corrigidos: ofereciam um link que já tinha ido e um áudio que ninguém gravaria. */
+export const TEXTOS_CORRIGIDOS: Record<string, string> = {
+  "Oi! Deixei pronto um exemplo de página da [negócio], [destaque do ramo]. Posso mandar o link?": TEXTOS.SEM_RESPOSTA[0].A,
+  "Quer que eu grave um áudio curto explicando como funcionaria na [negócio]?": TEXTOS.SUMIU[1].B,
 };
 
 /** Freio: gente demais pedindo para parar nos últimos 7 dias. */

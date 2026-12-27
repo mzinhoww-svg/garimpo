@@ -3,7 +3,7 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
- *   PARTE=envio, robo, regua, venda, textos ou copias roda só uma parte (elas podem rodar juntas).
+ *   PARTE=envio, robo, regua, venda, textos, vendas ou copias roda só uma parte (elas podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import path from "node:path";
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
 const PARTE = process.env.PARTE ?? "";
-const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "venda" ? 40 : PARTE === "copias" ? 30 : PARTE === "textos" ? 50 : 0));
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "venda" ? 40 : PARTE === "copias" ? 30 : PARTE === "textos" ? 50 : PARTE === "vendas" ? 60 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -809,6 +809,37 @@ try {
     const { vigente } = (await api("GET", `/negocios/${n.id}`)).preco;
     assert.deepEqual([vigente.valor, vigente.validaAte], [90000, null]);
   });
+  // ---------------------------------------------------------------- painel de vendas
+  parte = "vendas";
+  await prova("painel de vendas: robô e teste não contam, e cada total bate com a lista dele", async () => {
+    let k = 0;
+    const evento = (n, tipo, texto, dias, x = {}) => { const o = { id: `pv${++k}`, negocioId: n, agente: "CONVERSA", tipo, texto, criadoEm: noBanco(dias * DIA), ...x }; db.prepare(`insert into Evento(${Object.keys(o)}) values(${Object.keys(o).map(() => "?")})`).run(...Object.values(o)); };
+    const novo = (id, x = {}) => { const o = { id, nome: id, categoria: "Vendas de teste", cidade: "Vendópolis", etapa: "CONTATADO", criadoEm: noBanco(9 * DIA), atualizadoEm: noBanco(0), ...x }; db.prepare(`insert into Negocio(${Object.keys(o)}) values(${Object.keys(o).map(() => "?")})`).run(...Object.values(o)); evento(id, "MENSAGEM_ENVIADA", "oi", 5); };
+    for (const id of ["pv-mudo", "pv-robo", "pv-parou", "pv-gente", "pv-pagou"]) novo(id);
+    novo("pv-teste", { whatsapp: DONO });
+    db.prepare("insert into Config(chave,valor,atualizadoEm) values('conversa',?,?) on conflict(chave) do update set valor=json_set(valor,'$.numerosTeste',json(?))").run(JSON.stringify({ numerosTeste: [DONO] }), noBanco(0), JSON.stringify([DONO]));
+    evento("pv-robo", "RESPOSTA_RECEBIDA", "Digite 1", 4, { automatica: 1 });
+    evento("pv-parou", "RESPOSTA_RECEBIDA", "pare", 4); evento("pv-parou", "NOTA", "Pediu para não receber mais mensagens. Conversa parada.", 3.99);
+    evento("pv-gente", "RESPOSTA_RECEBIDA", "quero ver", 4);
+    db.prepare("insert into Cobranca(id,token,titulo,valor,provedor,status,negocioId,criadoEm,pagaEm,expiraEm) values('pv','pv','Site',90000,'pix_manual','PAGA','pv-pagou',?,?,?)").run(noBanco(1 * DIA), noBanco(1 * DIA), noBanco(-DIA));
+    const q = "/vendas?p=4sem&cidade=vendopolis";
+    const v = await api("GET", q);
+    const c = v.contas;
+    assert.deepEqual([c.contatados, c.responderam, c.proposta, c.pagaram, c.pararam, c.descontoMedio, v.recebidos.valor], [5, 2, 1, 1, 1, 0.25, 90000]);
+    for (const l of ["contatados", "link", "viram", "responderam", "proposta", "pagaram", "pararam", "desconto", "ligacoes"]) assert.equal((await api("GET", `${q}&lista=${l}`)).lista.length, c[l], l);
+    for (const corte of ["ramo", "cidade", "semana", "faixa"]) assert.equal((await api("GET", `${q}&por=${corte}`)).por.grupos.reduce((s, g) => s + g.contas.contatados, 0), 5, corte);
+    db.prepare("update Config set valor=json_set(valor,'$.numerosTeste',json(?)) where chave='conversa'").run("[]");
+  });
+  await prova("ligação atendida para a régua do negócio; a não atendida só conta", async () => {
+    await api("POST", "/negocios/pv-mudo/ligacoes", { atendeu: false });
+    assert.equal(db.prepare("select count(*) c from Regua where negocioId='pv-mudo' and estado='PAUSADA'").get().c, 0);
+    await api("POST", "/negocios/pv-mudo/ligacoes", { atendeu: true, texto: "Vai pensar" });
+    assert.equal(db.prepare("select estado from Regua where negocioId='pv-mudo'").get().estado, "PAUSADA");
+    const { contas } = await api("GET", "/vendas?cidade=vendopolis");
+    assert.deepEqual([contas.totalLigacoes, contas.atendidas, contas.ligacoes], [2, 1, 1]);
+    assert.match(db.prepare("select texto from Evento where negocioId='pv-mudo' and tipo='LIGACAO' order by criadoEm desc").get().texto, /atendida\. Vai pensar/);
+  });
+
   // ---------------------------------------------------------------- textos que aprendem
   parte = "textos";
   if (!PARTE || PARTE === "textos") {
@@ -834,6 +865,14 @@ try {
     }
     return m;
   };
+  await prova("texto de fábrica corrigido entra no lugar do antigo só se ele nunca saiu", async () => {
+    await api("GET", "/regua/textos");
+    const antigo = "Quer que eu grave um áudio curto explicando como funcionaria na [negócio]?";
+    const novo = ativoDe("SUMIU", 2, "B");
+    db.prepare("update MensagemRegua set texto=? where id=?").run(antigo, novo.id);
+    assert.equal((await lugar("SUMIU", 2, "B")).noAr.texto, novo.texto);
+    assert.doesNotMatch(novo.texto, /áudio/);
+  });
   await prova("resultado de cada versão: robô não conta, gente conta", async () => {
     await api("GET", "/regua/textos");
     jaSairam("SUMIU", 1, "A", 10, { robos: 5, respostas: 3 });

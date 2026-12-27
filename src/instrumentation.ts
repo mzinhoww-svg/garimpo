@@ -1,4 +1,4 @@
-/** Roda uma vez quando o servidor sobe: a cada minuto, retoma quem a IA marcou, confere os Pix em aberto, anda a régua e faz a cópia do dia. */
+/** Roda uma vez quando o servidor sobe: a cada minuto, retoma quem a IA marcou, confere os Pix em aberto, anda a régua, manda o resumo da semana e faz a cópia do dia. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   let rodando = false;
@@ -12,6 +12,8 @@ export async function register() {
       await andarCobrancas().catch((e) => console.error("[cobrancas]", e instanceof Error ? e.message : e));
       const { andarRegua } = await import("@/lib/regua");
       await andarRegua();
+      const { mandarResumoDaSemana } = await import("@/lib/vendas");
+      await mandarResumoDaSemana().catch((e) => console.error("[resumo]", e instanceof Error ? e.message : e));
     } catch (e) {
       console.error("[regua]", e instanceof Error ? e.message : e);
     } finally {

@@ -8,7 +8,7 @@ import { configGeral, trancarEnvio } from "@/lib/config";
 import { db } from "@/lib/db";
 import { chamarIa, iaLigada } from "@/lib/ia/modelo";
 import { checarTexto } from "@/lib/lista-negra";
-import { LACUNA_DA_HORA, LACUNAS, lacunasEstranhas, preencherTexto, problemaDoPasso, SEQUENCIAS, TEXTOS, type Ramo, type Sequencia } from "@/lib/regua-regras";
+import { LACUNA_DA_HORA, LACUNAS, lacunasEstranhas, preencherTexto, problemaDoPasso, SEQUENCIAS, TEXTOS, TEXTOS_CORRIGIDOS, type Ramo, type Sequencia } from "@/lib/regua-regras";
 
 /**
  * Textos da régua e o que se aprende com eles: quanto cada versão trouxe, qual sai mais,
@@ -22,6 +22,11 @@ export const ehVersao = (v: unknown): v is Versao => v === "A" || v === "B";
 /** Os textos em uso, criando os de fábrica na primeira vez. O que saiu do ar não volta sozinho. */
 export async function textosDaRegua() {
   const todos = await db.mensagemRegua.findMany();
+  for (const t of todos) {
+    const novo = t.ativa && TEXTOS_CORRIGIDOS[t.texto];
+    // Só o que ninguém recebeu: resultado de texto antigo não passa para o novo.
+    if (novo && (await db.mensagemRegua.updateMany({ where: { id: t.id, texto: t.texto, toques: { none: {} } }, data: { texto: novo } })).count) t.texto = novo;
+  }
   const faltam = Object.entries(TEXTOS).flatMap(([sequencia, passos]) => passos.flatMap((t, i) => VERSOES.map((versao) => ({ sequencia, passo: i + 1, versao, texto: t[versao] })))).filter((t) => !todos.some((a) => a.sequencia === t.sequencia && a.passo === t.passo && a.versao === t.versao));
   for (const t of faltam) await db.mensagemRegua.upsert({ where: { sequencia_passo_versao_edicao: { sequencia: t.sequencia, passo: t.passo, versao: t.versao, edicao: 1 } }, update: {}, create: t });
   return faltam.length ? db.mensagemRegua.findMany({ where: { ativa: true } }) : todos.filter((t) => t.ativa);
