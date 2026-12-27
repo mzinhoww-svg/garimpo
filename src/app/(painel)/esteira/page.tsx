@@ -9,10 +9,12 @@ import { Quadro, type Cartao } from "@/components/quadro";
 import { Cabecalho, Campo, quando, Vazio } from "@/components/ui";
 import { db } from "@/lib/db";
 import { brl, NOME_MOTIVO, type Motivo } from "@/lib/etapas";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Esteira" };
 
 export default async function Esteira({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  await exigirUsuario();
   const { q } = await searchParams;
   const negocios = await db.negocio.findMany({
     where: q ? { OR: [{ nome: { contains: q } }, { cidade: { contains: q } }, { categoria: { contains: q } }] } : {},

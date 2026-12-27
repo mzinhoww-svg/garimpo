@@ -18,6 +18,7 @@ import { apagarBuscaDaMemoria, guardarBusca, ligarAchado } from "@/lib/achados";
 import { buscarPorNome, buscarPorTipo, FONTES_RASTRO, NOME_FONTE, type Lugar, type ProvedorRastroId, type ResultadoRastro } from "@/lib/rastro";
 import { temSiteProprio } from "@/lib/site";
 import { exigirUsuario } from "@/lib/sessao";
+import { registrarLigacao } from "@/lib/vendas";
 import { formasDeParear, normalizarNumero } from "@/lib/telefone";
 import { whatsapp } from "@/lib/whatsapp";
 import { publicarPrevia, tirarPreviaDoAr } from "@/lib/cloudflare-pages";
@@ -339,6 +340,13 @@ export async function anotar(id: string, _: Resultado, f: FormData): Promise<Res
   await registrarEvento({ negocioId: id, ...autor, tipo: "NOTA", texto: t });
   revalidatePath(`/negocios/${id}`);
   return { ok: true };
+}
+
+export async function anotarLigacao(id: string, _: Resultado, f: FormData): Promise<Resultado> {
+  const atendeu = texto(f, "atendeu") === "1";
+  await registrarLigacao(id, atendeu, texto(f, "texto"), await eu());
+  revalidatePath(`/negocios/${id}`);
+  return { ok: true, mensagem: atendeu ? "Ligação anotada. A régua parou para este negócio até você devolver na página Régua." : "Ligação anotada." };
 }
 
 export async function pausarConversa(id: string, pausar: boolean) {

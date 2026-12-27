@@ -5,10 +5,12 @@ import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Cabecalho, Caixa, Campo } from "@/components/ui";
 import { db } from "@/lib/db";
 import { candidatos, marcacoes, VARIAVEIS, type Troca } from "@/lib/modelos";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Modelo" };
 
 export default async function Modelo({ params }: { params: Promise<{ id: string }> }) {
+  await exigirUsuario();
   const { id } = await params;
   const m = await db.modelo.findUnique({ where: { id }, include: { _count: { select: { previas: true } } } });
   if (!m) notFound();

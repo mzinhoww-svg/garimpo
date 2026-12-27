@@ -248,7 +248,9 @@ export async function confirmarPagamento(cobrancaId: string, como: "provedor" | 
   if (c.negocioId) {
     const n = await db.negocio.findUnique({ where: { id: c.negocioId }, select: { valorFechado: true } });
     await registrarEvento({ negocioId: c.negocioId, agente: "CHECKOUT", tipo: "PAGAMENTO", texto: `Pagou ${brl(c.valor)} (${c.titulo})${como === "manual" ? " · confirmado à mão" : ""}` });
-    await moverEtapa(c.negocioId, "FECHADO", { agente: "CHECKOUT" }, { valorFechado: (n?.valorFechado ?? 0) + c.valor });
+    // Fechado à mão pelo mesmo valor, sem outro pagamento: é a mesma venda.
+    const mesma = n?.valorFechado === c.valor && !(await db.cobranca.count({ where: { negocioId: c.negocioId, status: "PAGA", id: { not: c.id } } }));
+    await moverEtapa(c.negocioId, "FECHADO", { agente: "CHECKOUT" }, { valorFechado: (mesma ? 0 : (n?.valorFechado ?? 0)) + c.valor });
   }
   await enviarEmailAdmin(`Pagamento recebido: ${brl(c.valor)}`, `<p><b>${c.titulo}</b> foi pago${c.nomeCliente ? ` por ${c.nomeCliente}` : ""}${c.email ? ` (${c.email})` : ""}.</p>`).catch(() => null);
   return true;

@@ -1,6 +1,7 @@
 import { salvarSkillPainel } from "@/acoes/material";
 import { Enviar, Form } from "@/components/cliente";
 import { Cabecalho, Campo } from "@/components/ui";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Nova skill" };
 
@@ -18,7 +19,8 @@ description: Quando o agente deve usar esta skill, numa frase.
 - ...
 `;
 
-export default function NovaSkill() {
+export default async function NovaSkill() {
+  await exigirUsuario();
   return (
     <>
       <Cabecalho titulo="Nova skill" voltar={{ href: "/skills", texto: "Skills" }} />

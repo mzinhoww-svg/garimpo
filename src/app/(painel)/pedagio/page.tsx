@@ -1,5 +1,6 @@
 import { ListaPedagio, type ItemPedagio } from "@/components/pedagio";
 import { Policial } from "@/components/policial";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Pedágio" };
 
@@ -18,7 +19,8 @@ const ITENS: ItemPedagio[] = [
   { id: "grupo", marca: "whatsapp", titulo: "Entrar na comunidade do X", texto: "O grupo no WhatsApp de quem constrói em público.", acao: "Entrar", link: "https://chat.whatsapp.com/GBKvnYBUEaaBqsJtzibh4r?s=cl&p=i&iam=2" },
 ];
 
-export default function Pedagio() {
+export default async function Pedagio() {
+  await exigirUsuario();
   return (
     <section className="caixa hachura relative isolate overflow-hidden">
       {/* chão pontilhado */}

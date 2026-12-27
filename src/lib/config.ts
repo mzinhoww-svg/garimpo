@@ -219,6 +219,10 @@ export type ConfigAvisos = { ligado: boolean; numero: string };
 export const configAvisos = () => lerJson<ConfigAvisos>("avisos", { ligado: false, numero: "" });
 export const salvarAvisos = async (c: Partial<ConfigAvisos>) => gravar("avisos", JSON.stringify({ ...(await configAvisos()), ...c }));
 
+/** Resumo das vendas no WhatsApp do dono, toda segunda. */
+export const configResumo = () => lerJson<{ ligado: boolean }>("resumoSemanal", { ligado: true });
+export const salvarResumo = (ligado: boolean) => gravar("resumoSemanal", JSON.stringify({ ligado }));
+
 // ---------------------------------------------------------------- geral
 
 export type ConfigGeral = { nomeSistema: string; appUrl: string; validadePreviaDias: number };

@@ -19,6 +19,7 @@ import { lerAgente } from "@/lib/ia/config";
 import { iaLigada } from "@/lib/ia/modelo";
 import { urlMidia } from "@/lib/midia";
 import { inicioDoDia } from "@/lib/regras";
+import { exigirUsuario } from "@/lib/sessao";
 import { formasDeParear, numeroLegivel } from "@/lib/telefone";
 import { transcricaoLigada, vozLigada } from "@/lib/voz";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
@@ -54,6 +55,7 @@ async function marcarAntigasComoLidas() {
 type ItemLista = { chave: string; href: string; nome: string; em: Date; previa: string; nossa: boolean; audio: boolean; automatica: boolean; naoLidas: number; pausada?: boolean; rascunho?: boolean; ia?: boolean; avulsa?: boolean; etapa?: string };
 
 export default async function Conversas({ searchParams }: { searchParams: Promise<{ n?: string; a?: string; f?: string; ver?: string }> }) {
+  await exigirUsuario();
   const { n: selecionado, a: avulsaId, f = "todas", ver = "prospeccao" } = await searchParams;
   const todas = ver === "todas";
   await marcarAntigasComoLidas();

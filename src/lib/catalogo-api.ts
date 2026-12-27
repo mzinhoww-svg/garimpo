@@ -13,6 +13,7 @@ export const ROTAS: RotaApi[] = [
   { area: "negocios", metodo: "DELETE", caminho: "/api/v1/negocios/{id}", faz: "Apaga o negócio e tudo dele." },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/etapa", faz: "Move de etapa. FECHADO aceita valorFechado em centavos; DESCARTADO aceita motivo.", corpo: { etapa: "DESCARTADO", motivo: "sem_interesse|nao_respondeu|sem_whatsapp|fora_do_perfil|outro", valorFechado: 49700 } },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/notas", faz: "Anota algo no histórico.", corpo: { texto: "Dono só atende depois das 18h." } },
+  { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/ligacoes", faz: "Anota uma ligação. Se a pessoa atendeu, a régua para para este negócio até alguém devolver.", corpo: { atendeu: true, texto: "Pediu para mandar o link de novo." } },
   // Rastro
   { area: "rastro", metodo: "POST", caminho: "/api/v1/rastro", faz: "Busca em todas as fontes ligadas ao mesmo tempo (Rastro, Google Places, Serper, OpenStreetMap) e junta os repetidos. fontes=[...] limita a algumas. Com tipo: vários lugares; com nome: um negócio. adicionar=true já põe na esteira (sem duplicar). semSite=true traz só quem não tem site próprio. Tudo o que vier fica guardado em Oportunidades. Demora de 2 s (só APIs) a 3 min (Rastro).", corpo: { tipo: "barbearia", cidade: "Campinas", limite: 5, semSite: true, adicionar: true } },
   { area: "rastro", metodo: "POST", caminho: "/api/v1/rastro", faz: "Garimpar ao redor: com perto={lat,lng,raioKm} (1 a 100 km) busca o tipo em volta do ponto, em todas as fontes, e só devolve quem cai dentro do raio (limite até 40). cidade fica opcional; origem dá nome ao ponto na busca guardada. Rode uma vez por nicho para cobrir vários.", corpo: { tipo: "pet shop", perto: { lat: -22.8936, lng: -47.0525, raioKm: 10 }, origem: "Clínica Vida", limite: 20 } },
@@ -57,6 +58,8 @@ export const ROTAS: RotaApi[] = [
   { area: "regua", metodo: "GET", caminho: "/api/v1/regua", faz: "Régua de comunicação: ligada ou não, limites e, de cada negócio, a próxima mensagem (sequência, passo, data) ou por que ela não sai." },
   { area: "regua", metodo: "GET", caminho: "/api/v1/regua/textos", faz: "Textos de cada passo (versões A e B), quantas vezes cada um saiu e o que trouxe em até 7 dias: resposta, visita, proposta, venda e pedido para parar. Mostra também o que saiu do ar e a sugestão da IA que espera o dono. Mudar texto é só no painel." },
   { area: "regua", metodo: "POST", caminho: "/api/v1/regua/{negocioId}", faz: "Mexe na régua de um negócio. pausar: segura. devolver: volta para a régua (também depois de alguém assumir a conversa). pular: marca o passo da vez como feito, sem enviar. Ligar a régua e aprovar textos é só no painel.", corpo: { acao: "pausar|devolver|pular" } },
+  // Vendas
+  { area: "vendas", metodo: "GET", caminho: "/api/v1/vendas", faz: "O caminho do primeiro contato ao pagamento: totais, taxas, desconto médio e custo por venda, abertos por ramo, cidade, semana, faixa ou sequência. Cada negócio conta no período do primeiro contato. Com lista, devolve também os negócios por trás do número.", consulta: { p: "semana|4sem|13sem|tudo", de: "2027-01-04", ate: "2027-01-10", ramo: "dentista", cidade: "cuiaba", sequencia: "SEM_RESPOSTA", versao: "A|B", faixa: "manha|almoco|tarde|noite", por: "ramo|cidade|semana|faixa|sequencia", lista: "contatados|link|viram|responderam|proposta|pagaram|pararam|desconto|ligacoes|recebidos" } },
   // Custos
   { area: "custos", metodo: "GET", caminho: "/api/v1/custos", faz: "Quanto a IA, a transcrição e a voz gastaram: por modelo, função, conversa, agente externo e dia.", consulta: { periodo: "hoje|7d|30d|mes" } },
   { area: "custos", metodo: "POST", caminho: "/api/v1/custos", faz: "O agente externo reporta o que gastou (soma na chave dele).", corpo: { modelo: "claude-sonnet-5-5", tokensEntrada: 12000, tokensSaida: 900, custoUsd: null, negocioId: "opcional", descricao: "respondi 3 leads" } },
@@ -104,6 +107,7 @@ export const AREAS: Record<string, string> = {
   ia: "A IA interna que responde as conversas (rascunho ou automático) e a voz.",
   conexoes: "Chaves de checkout, WhatsApp, Rastro, e-mail, IA, transcrição e voz.",
   regua: "Retomadas automáticas: quem não respondeu, viu a prévia, sumiu, recebeu o preço ou está com Pix em aberto.",
+  vendas: "Do primeiro contato ao pagamento: quantos passam em cada etapa e quanto custa cada venda.",
   travas: "Cada trava liga e desliga sozinha: pausa, modo teste, limites, horário, IA e teto de gasto.",
   custos: "Gasto com IA, transcrição e voz, e o que os agentes externos reportam.",
   sistema: "Ajustes gerais e senha.",

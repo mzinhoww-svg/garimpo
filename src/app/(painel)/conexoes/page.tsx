@@ -6,6 +6,7 @@ import { Integracao } from "@/components/integracao";
 import { Cabecalho } from "@/components/ui";
 import { GRUPOS, type GrupoId } from "@/lib/catalogo";
 import { resumoIntegracoes } from "@/lib/config";
+import { exigirUsuario } from "@/lib/sessao";
 import { enderecosWebhook } from "@/lib/webhooks";
 
 export const metadata = { title: "Conexões" };
@@ -13,6 +14,7 @@ export const metadata = { title: "Conexões" };
 const ICONE: Record<GrupoId, NomeIcone> = { checkout: "cartao", whatsapp: "mensagem", rastro: "rastro", email: "email", ia: "brilho", transcricao: "conversas", voz: "robo", publicacao: "link" };
 
 export default async function Conexoes({ searchParams }: { searchParams: Promise<{ g?: string; p?: string }> }) {
+  await exigirUsuario();
   const { g, p } = await searchParams;
   const grupoId = (GRUPOS.some((x) => x.id === g) ? g : "checkout") as GrupoId;
   const [resumo, webhooks] = await Promise.all([resumoIntegracoes(), enderecosWebhook()]);
