@@ -21,6 +21,7 @@ const casos = {
 };
 for (const [esperado, frases] of Object.entries(casos))
   for (const f of frases) test(`${esperado}: ${f}`, () => assert.equal(pedidoExplicito(f) ?? "nada", esperado));
+import { branchDoLink, branchDoSlug, comFotosDoPainel } from "../src/lib/endereco-previa.ts";
 
 test("o mesmo celular, com ou sem nono dígito e 55, tem uma chave só", () => {
   for (const n of ["65 99622-0000", "6596220000", "+55 65 99622-0000", "556596220000"]) assert.equal(chaveNumero(n), "5565996220000");
@@ -77,4 +78,19 @@ test("dia de retomar: de manhã, em dia útil, nunca hoje, no passado ou longe d
   for (const t of ["2026-12-20", "2027-06-01", "2027-02-30", "05/01/2027", ""]) assert.equal(dia(t), null, t);
   const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Cuiaba", hour: "numeric", hour12: false }).format(diaDeRetomar("2027-01-05", agora)));
   assert.ok(h === 10 || h === 11, String(h));
+});
+
+test("endereço da prévia: nomes com o mesmo começo não dividem o endereço", () => {
+  const [a, b] = ["consultorio-odontologico-exemplo-um-ab1c", "consultorio-odontologico-exemplo-dois-x9z2"].map(branchDoSlug);
+  assert.notEqual(a, b);
+  for (const x of [a, b]) assert.match(x, /^[a-z0-9][a-z0-9-]{0,26}[a-z0-9]$/);
+  assert.ok(a.endsWith("-ab1c"));
+  assert.equal(branchDoSlug("loja-ab1c"), "loja-ab1c", "slug curto continua igual");
+  assert.equal(branchDoLink("https://loja-ab1c.previas.pages.dev"), "loja-ab1c");
+});
+
+test("prévia fora do painel: fotos dos modelos com endereço completo", () => {
+  const b = "https://painel.exemplo";
+  assert.equal(comFotosDoPainel('<img src="/modelos/a/1.webp" srcset="/modelos/a/1p.webp 828w, /modelos/a/1.webp"><i style="background:url(/modelos/a/2.webp)">', b), `<img src="${b}/modelos/a/1.webp" srcset="${b}/modelos/a/1p.webp 828w, ${b}/modelos/a/1.webp"><i style="background:url(${b}/modelos/a/2.webp)">`);
+  assert.equal(comFotosDoPainel(`<img src="${b}/modelos/a/1.webp">`, b), `<img src="${b}/modelos/a/1.webp">`, "já completo fica igual");
 });

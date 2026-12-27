@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -52,7 +52,26 @@ const ia = http.createServer(async (q, r) => {
   json(r, { choices: [{ message: { content: JSON.stringify(d) }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
 }).listen(IA);
 
-const env = { ...process.env, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
+// Cloudflare de mentira: guarda o que está no ar em cada endereço.
+const noAr = {};
+const arquivos = {};
+const cf = http.createServer(async (q, r) => {
+  const partes = []; for await (const p of q) partes.push(p);
+  const bruto = Buffer.concat(partes);
+  const certo = (result) => json(r, { success: true, result });
+  if (q.url.endsWith("/upload-token")) return certo({ jwt: "j" });
+  if (q.url.endsWith("/check-missing")) return certo(JSON.parse(bruto).hashes);
+  if (q.url.endsWith("/assets/upload")) { for (const a of JSON.parse(bruto)) arquivos[a.key] = Buffer.from(a.value, "base64").toString(); return certo({}); }
+  if (q.url.endsWith("/deployments")) {
+    const f = await new Response(bruto, { headers: { "content-type": q.headers["content-type"] } }).formData();
+    noAr[f.get("branch")] = arquivos[JSON.parse(f.get("manifest"))["/index.html"]];
+    return certo({ url: "https://x.previas.pages.dev", aliases: [`https://${f.get("branch")}.previas.pages.dev`] });
+  }
+  certo({ name: "previas", subdomain: "previas.pages.dev" });
+}).listen(IA + 1);
+const desvio = `const f = globalThis.fetch; globalThis.fetch = (u, o) => f(typeof u === "string" ? u.replace("https://api.cloudflare.com", "http://127.0.0.1:${IA + 1}") : u, o);`;
+
+const env = { ...process.env, NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(desvio)}`, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
 execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push"], { env, stdio: "ignore" });
 const db = new (createRequire(import.meta.url)("better-sqlite3"))(BANCO);
 db.prepare("insert into ChaveApi(id,nome,prefixo,hash,ativa,chamadas,criadoEm) values('k','teste','gar_chave',?,1,0,?)").run(createHash("sha256").update(CHAVE).digest("hex"), new Date().toISOString());
@@ -195,6 +214,36 @@ try {
     assert.equal((await enviar(b)).erro, "sem_whatsapp");
     assert.equal(await sem(b), true);
     modo = "normal";
+  });
+
+  await prova("prévias de nomes parecidos não dividem o endereço, nem derrubam uma à outra", async () => {
+    const iv = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm", createHash("sha256").update(env.APP_SECRET).digest(), iv);
+    const corpo = Buffer.concat([c.update("t"), c.final()]);
+    config("integracao.publicacao.cloudflare_pages", { accountId: "a", apiToken: ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), corpo.toString("base64url")].join("."), projeto: "previas", automatico: true });
+    db.prepare("insert or ignore into Modelo(id,nome,slug,html,atualizadoEm) values('cf','CF','cf','<html><body>{{nome}}<img src=''/modelos/a.webp''></body></html>',?)").run(new Date().toISOString());
+    const branch = (link) => new URL(link).hostname.split(".")[0];
+    const cria = async (nome) => {
+      const n = (await api("POST", "/negocios", { nome, whatsapp: numero() })).negocio;
+      const p = await api("POST", "/previas", { negocioId: n.id, modeloId: "cf" });
+      return { id: p.previa.id, link: p.link, nome };
+    };
+    const [a, b] = [await cria("Consultorio Odontologico Exemplo Um"), await cria("Consultorio Odontologico Exemplo Dois")];
+    assert.notEqual(a.link, b.link);
+    for (const p of [a, b]) assert.ok(noAr[branch(p.link)].includes(p.nome));
+    assert.ok(noAr[branch(a.link)].includes("https://painel.exemplo/modelos/a.webp"), "foto quebrada fora do painel");
+    // Como ficou em produção: a descartada guarda o endereço da outra.
+    db.prepare("update Previa set linkPublico=? where id=?").run(a.link, b.id);
+    await api("PATCH", `/previas/${b.id}`, { status: "DESCARTADA" });
+    assert.ok(noAr[branch(a.link)].includes(a.nome), "derrubou a prévia da outra");
+    assert.equal((await api("PATCH", `/previas/${a.id}`, { publicar: true })).link, a.link, "mudou um endereço já enviado");
+    await api("PATCH", `/previas/${b.id}`, { status: "RASCUNHO" });
+    const nova = (await api("PATCH", `/previas/${b.id}`, { publicar: true })).link;
+    assert.notEqual(nova, a.link);
+    assert.ok(noAr[branch(a.link)].includes(a.nome) && noAr[branch(nova)].includes(b.nome));
+    await api("PATCH", `/previas/${a.id}`, { status: "DESCARTADA" });
+    assert.match(noAr[branch(a.link)], /fora do ar/);
+    db.prepare("delete from Config where chave='integracao.publicacao.cloudflare_pages'").run();
   });
 
   // ---------------------------------------------------------------- avisos e IA
@@ -575,7 +624,7 @@ try {
   });
 } finally {
   app?.kill("SIGKILL");
-  wa.close(); ia.close(); db.close();
+  wa.close(); ia.close(); cf.close(); db.close();
   rmSync(PASTA, { recursive: true, force: true });
 }
 console.log(falhas ? `\n${falhas} falharam` : "\ntudo certo");
