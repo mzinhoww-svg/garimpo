@@ -1,8 +1,10 @@
+import { copiarAgora } from "@/acoes/copias";
 import { novoUsuario, removerUsuario, salvarConta, salvarOQueVende, salvarSistema, trocarSenha } from "@/acoes/material";
 import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
-import { Avatar, Cabecalho, Campo } from "@/components/ui";
+import { Avatar, Cabecalho, Campo, dataHora } from "@/components/ui";
 import { configGeral, configOferta } from "@/lib/config";
+import { listarCopias } from "@/lib/copias";
 import { TIPOS_OFERTA } from "@/lib/oferta";
 import { db, ehSqlite } from "@/lib/db";
 import { exigirUsuario } from "@/lib/sessao";
@@ -11,8 +13,9 @@ export const metadata = { title: "Conta e sistema" };
 
 export default async function Conta() {
   const eu = await exigirUsuario();
-  const [geral, usuarios, oferta] = await Promise.all([configGeral(), db.usuario.findMany({ orderBy: { criadoEm: "asc" }, select: { id: true, nome: true, email: true } }), configOferta()]);
+  const [geral, usuarios, oferta, seguranca] = await Promise.all([configGeral(), db.usuario.findMany({ orderBy: { criadoEm: "asc" }, select: { id: true, nome: true, email: true } }), configOferta(), listarCopias()]);
   const tipoOferta = TIPOS_OFERTA.find((x) => x.id === oferta.tipo) ?? TIPOS_OFERTA[0];
+  const ultima = seguranca.copias[0];
   return (
     <div className="max-w-[860px]">
       <Cabecalho sobre="Sistema" titulo="Conta e sistema" />
@@ -111,6 +114,39 @@ export default async function Conta() {
             <p className="text-[13px] text-tinta-3">{ehSqlite() ? "SQLite local, na pasta dados/." : "Postgres."} Para trocar, mude a DATABASE_URL no .env e rode npm run db.</p>
           </div>
         </div>
+        {seguranca.disponivel && (
+          <Expansivel icone="escudo" titulo="Cópia de segurança" acao="Ver cópias" resumo={ultima ? `Última: ${dataHora(ultima.em)}${ultima.negocios === null ? "" : ` · ${ultima.negocios} negócios`}` : "A primeira sai em instantes."}>
+            <div className="flex flex-col gap-4">
+              <p className="text-[14px] text-tinta-3">Toda madrugada o Garimpo copia o banco inteiro e confere a cópia. Ficam as 7 últimas diárias e as 5 últimas feitas à mão. Áudios e a conexão do WhatsApp não entram.</p>
+              {seguranca.falha && (
+                <p role="alert" className="text-[14px] text-erro">
+                  A cópia de {dataHora(seguranca.falha.em)} falhou: {seguranca.falha.erro}. O sistema tenta de novo a cada hora.
+                </p>
+              )}
+              {seguranca.copias.length > 0 && (
+                <ul className="divide-y divide-linha rounded-[12px] border border-linha">
+                  {seguranca.copias.map((c) => (
+                    <li key={c.arquivo} className="flex items-center gap-3 px-4 py-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[14px] font-medium">{dataHora(c.em)}</span>
+                        <span className="block text-[13px] text-tinta-3">
+                          {c.diaria ? "Diária" : "Feita à mão"} · {c.negocios === null ? "não abriu" : `${c.negocios} negócios`} · {(c.bytes / 1_048_576).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB
+                        </span>
+                      </span>
+                      <a href={`/api/v1/copias/${c.arquivo}`} download={c.arquivo} className="btn btn-linha btn-sm" aria-label={`Baixar a cópia de ${dataHora(c.em)}`}>
+                        Baixar
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Form acao={copiarAgora}>
+                <Enviar pendente="Copiando…">Fazer cópia agora</Enviar>
+              </Form>
+              <p className="text-[13px] text-tinta-3">O arquivo tem os dados de todos os contatos: guarde em lugar seguro. As chaves das Conexões vão cifradas e só abrem com o mesmo APP_SECRET.</p>
+            </div>
+          </Expansivel>
+        )}
       </div>
 
       <div className="mb-3 mt-10 flex items-center justify-between">

@@ -17,7 +17,7 @@
     "tudo": "node scripts/tudo.mjs",
     "senha": "node scripts/senha.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --no-warnings --test tests/regras.test.mjs tests/regua.test.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test tests/regras.test.mjs tests/regua.test.mjs tests/copias.test.mjs",
     "test:envio": "node tests/envio.mjs",
     "postinstall": "node scripts/db.mjs --gerar || true"
   },
@@ -43,6 +43,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.7",
     "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
