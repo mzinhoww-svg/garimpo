@@ -107,7 +107,7 @@ test("confirmação simples", () => {
   for (const t of ["ok, quanto custa?", "sim", "?", "pode mandar", "não", "oi", "fechado", "ok, pode mandar", "certo, mas é caro", "obrigada, não quero"]) assert.ok(!soConfirmou(t), t);
 });
 test("ramo pela categoria", () => {
-  for (const [c, r] of [["Dentista", "dentista"], ["Clínica odontológica", "dentista"], ["Psicóloga", "psicologo"], ["Nutricionista", "nutricionista"], ["Hamburgueria", "comida"], ["Pizzaria", "comida"], ["Marcenaria", "outros"], [null, "outros"]]) assert.equal(ramoDe(c), r);
+  for (const [c, r] of [["Dentista", "dentista"], ["Clínica odontológica", "dentista"], ["Psicóloga", "psicologo"], ["Nutricionista", "nutricionista"], ["Hamburgueria", "comida"], ["Pizzaria", "comida"], ["Advogado", "advogado"], ["Escritório de advocacia", "advogado"], ["Marcenaria", "outros"], [null, "outros"]]) assert.equal(ramoDe(c), r);
 });
 test("artigo antes do nome do negócio", () => {
   const t = (n) => preencherTexto("página para a [negócio], a cara da [negócio]", { "negócio": n });

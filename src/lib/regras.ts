@@ -49,6 +49,24 @@ export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean
   return ms >= 0 && ms < 10_000;
 }
 
+/**
+ * Respostas de robô que ficaram gravadas como de gente, antes de o aviso de recesso, a repetição e o
+ * anexo do aviso serem reconhecidos. `rs`: tudo o que um contato escreveu, da mais antiga para a mais nova.
+ */
+export function robosNaoReconhecidos(rs: { id: string; texto: string; automatica: boolean; midia: string | null; em: Date }[]): string[] {
+  const achados: string[] = [];
+  const textos = new Set<string>();
+  let anterior: Date | null = null;
+  for (const r of rs) {
+    const anexo: boolean = !!anterior && /^\[[^\]]+\]$/.test(r.texto) && r.em.getTime() - anterior.getTime() < 10_000;
+    const robo: boolean = r.automatica || (r.midia !== "audio" && (pareceAutomatica(r.texto) || textos.has(r.texto) || anexo));
+    if (robo && !r.automatica) achados.push(r.id);
+    if (robo && r.texto.length >= 40) textos.add(r.texto);
+    anterior = robo ? r.em : null;
+  }
+  return achados;
+}
+
 /** Quantas vezes a IA tenta passar do robô antes de desistir (conta desde a última resposta de gente). */
 export const TENTATIVAS_ROBO = 3;
 

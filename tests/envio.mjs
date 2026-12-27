@@ -830,6 +830,25 @@ try {
     for (const corte of ["ramo", "cidade", "semana", "faixa"]) assert.equal((await api("GET", `${q}&por=${corte}`)).por.grupos.reduce((s, g) => s + g.contas.contatados, 0), 5, corte);
     db.prepare("update Config set valor=json_set(valor,'$.numerosTeste',json(?)) where chave='conversa'").run("[]");
   });
+  await prova("aviso antigo gravado como gente é remarcado uma vez, sem disparar a IA", async () => {
+    const aviso = "Olá! O escritório estará em recesso de 17/12/2026 a 11/01/2027. Durante esse período, não entraremos em contato com nossos clientes. Fique atento a golpes. Retornaremos aos atendimentos em 12/01/2027.";
+    db.prepare("insert into Evento(id,negocioId,agente,tipo,texto,criadoEm) values('pv-antigo','pv-mudo','CONVERSA','RESPOSTA_RECEBIDA',?,?)").run(aviso, noBanco(3 * DIA));
+    db.prepare("update Negocio set categoria='Advogado' where id='pv-mudo'").run();
+    const saidas = () => db.prepare("select count(*) c from Evento where tipo='MENSAGEM_ENVIADA'").get().c;
+    const automaticas = (id) => db.prepare("select automatica a from Evento where id=?").get(id).a;
+    const antes = saidas();
+    assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).contas.responderam, 3, "antes da correção");
+    db.prepare("delete from Config where chave='robosAntigosCorrigidos'").run();
+    app.kill("SIGKILL"); await dorme(500); await subir();
+    assert.ok(await ate(() => automaticas("pv-antigo") === 1), "não remarcou");
+    await dorme(1500);
+    assert.equal(saidas(), antes);
+    assert.equal(db.prepare("select automatica a from Evento where negocioId='pv-gente' and tipo='RESPOSTA_RECEBIDA'").get().a, 0);
+    assert.equal(db.prepare("select retomarEm r from Negocio where id='pv-mudo'").get().r, null);
+    assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).contas.responderam, 2);
+    const { grupos } = (await api("GET", "/vendas?p=4sem&cidade=vendopolis&por=ramo")).por;
+    assert.equal(grupos.find((g) => g.nome === "Advogados")?.contas.contatados, 1);
+  });
   await prova("venda fechada à mão: acertar o valor não muda a data, e o Pix da mesma venda não dobra", async () => {
     await api("POST", "/negocios/pv-gente/etapa", { etapa: "FECHADO", valorFechado: 100000 });
     const ficha = () => db.prepare("select etapaEm, valorFechado from Negocio where id='pv-gente'").get();
