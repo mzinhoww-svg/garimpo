@@ -235,7 +235,8 @@ skills/            skills que entram na instalação
 
 ## Dados e segurança
 
-- O banco local fica em `dados/garimpo.db`. Faça backup da pasta `dados/` antes de atualizar.
+- O banco local fica em `dados/garimpo.db`. O Garimpo faz uma cópia dele por dia em `dados/copias` (Conta e sistema → Cópia de segurança), com as 7 últimas guardadas e botão para baixar. Guarde uma também fora da máquina.
+- Para voltar uma cópia: pare o sistema, guarde o `dados/garimpo.db` atual com outro nome, apague `garimpo.db-journal`, `garimpo.db-wal` e `garimpo.db-shm` se existirem, ponha a cópia no lugar como `dados/garimpo.db`, rode `npm run db` e ligue de novo. Na Vertra, em vez do `npm run db`, apague também `dados/.banco-vertra`: a partida atualiza as tabelas. Use o mesmo `APP_SECRET`, senão as chaves das Conexões precisam ser preenchidas outra vez.
 - **Não publique `dados/`, o `.env`, tokens, chaves ou sessões do WhatsApp** em commits, pacotes ou capturas de tela.
 - As chaves das conexões ficam cifradas (AES-256) no seu banco; a tela só mostra o final delas.
 - As prévias rodam isoladas (sandbox): o HTML importado não alcança o painel. O rastreamento não usa cookie nem guarda dado pessoal de quem visita.

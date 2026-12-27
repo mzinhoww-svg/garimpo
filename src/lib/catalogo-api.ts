@@ -87,6 +87,9 @@ export const ROTAS: RotaApi[] = [
   { area: "sistema", metodo: "GET", caminho: "/api/v1/sistema", faz: "Nome, endereço público e números da semana." },
   { area: "sistema", metodo: "PUT", caminho: "/api/v1/sistema", faz: "Muda nome do sistema, endereço público e validade das prévias.", corpo: { nomeSistema: "Garimpo", appUrl: "https://…", validadePreviaDias: 30 } },
   { area: "sistema", metodo: "POST", caminho: "/api/v1/sistema/senha", faz: "Troca a senha de um usuário do painel (exige a senha atual).", corpo: { email: "voce@email.com", senhaAtual: "…", novaSenha: "…" } },
+  { area: "sistema", metodo: "GET", caminho: "/api/v1/copias", faz: "Cópias do banco guardadas (7 diárias e 5 feitas à mão), com tamanho e quantos negócios cada uma tem." },
+  { area: "sistema", metodo: "POST", caminho: "/api/v1/copias", faz: "Faz uma cópia do banco agora e confere." },
+  { area: "sistema", metodo: "GET", caminho: "/api/v1/copias/{arquivo}", faz: "Baixa uma cópia (arquivo SQLite). Tem os dados de todos os contatos: guarde em lugar seguro." },
 ];
 
 export const AREAS: Record<string, string> = {

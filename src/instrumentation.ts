@@ -1,4 +1,4 @@
-/** Roda uma vez quando o servidor sobe: a cada minuto, retoma quem a IA marcou e anda a régua. */
+/** Roda uma vez quando o servidor sobe: a cada minuto, retoma quem a IA marcou, anda a régua e faz a cópia do dia. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   let rodando = false;
@@ -14,6 +14,15 @@ export async function register() {
       console.error("[regua]", e instanceof Error ? e.message : e);
     } finally {
       rodando = false;
+    }
+  }, Number(process.env.RETOMADA_MS) || 60_000).unref();
+  // Relógio próprio: a cópia do banco não espera a régua nem a IA.
+  setInterval(async () => {
+    try {
+      const { cuidarDasCopias } = await import("@/lib/copias");
+      await cuidarDasCopias();
+    } catch (e) {
+      console.error("[copias]", e instanceof Error ? e.message : e);
     }
   }, Number(process.env.RETOMADA_MS) || 60_000).unref();
 }

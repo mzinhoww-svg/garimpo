@@ -3,12 +3,12 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
- *   PARTE=envio, PARTE=robo ou PARTE=regua roda só uma parte (as três podem rodar juntas).
+ *   PARTE=envio, PARTE=robo, PARTE=regua ou PARTE=copias roda só uma parte (podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -17,7 +17,7 @@ import path from "node:path";
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
 const PARTE = process.env.PARTE ?? "";
-const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : 0));
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "copias" ? 30 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -607,6 +607,62 @@ try {
     const c = (await api("GET", "/regua")).regua;
     assert.equal(c.ligada, false); assert.match(c.parada.motivo, /pediram para parar/);
     assert.equal(para(n).length, 1);
+  });
+  parte = "copias";
+  const COPIAS = path.join(PASTA, "copias");
+  const naPasta = () => (existsSync(COPIAS) ? readdirSync(COPIAS).sort() : []);
+  const baixar = (arquivo, h = { authorization: `Bearer ${CHAVE}` }) => fetch(`http://127.0.0.1:${APP}/api/v1/copias/${arquivo}`, { headers: h });
+  await prova("cópia do dia sai sozinha, uma só", async () => {
+    assert.ok(await ate(() => naPasta().length === 1), "não saiu");
+    await dorme(2500);
+    assert.match(naPasta().join(), /^garimpo-\d{4}-\d\d-\d\d\.db$/);
+  });
+  await prova("cópia baixada abre inteira e tem o que foi gravado, mesmo com gravação ao mesmo tempo", async () => {
+    await novo(); await novo();
+    const antes = db.prepare("select count(*) n from Negocio").get().n;
+    const [r] = await Promise.all([api("POST", "/copias"), ...Array.from({ length: 10 }, () => novo())]);
+    assert.equal(r.status, 201);
+    const b = await baixar(r.copia.arquivo);
+    assert.equal(b.status, 200);
+    const aqui = path.join(PASTA, "baixada.db");
+    writeFileSync(aqui, Buffer.from(await b.arrayBuffer()));
+    const c = new db.constructor(aqui);
+    assert.equal(c.pragma("integrity_check", { simple: true }), "ok");
+    const n = c.prepare("select count(*) n from Negocio").get().n;
+    c.close();
+    assert.ok(n >= antes && n <= antes + 10, `${n} negócios`);
+    assert.equal(r.copia.negocios, n);
+  });
+  await prova("cópia só com login, e só arquivos de cópia", async () => {
+    const [um] = naPasta();
+    assert.equal((await baixar(um, {})).status, 401);
+    for (const n of ["..%2Ft.db", "t.db", ".garimpo-2026-01-01.db.parte", "garimpo-2020-01-01.db"]) assert.equal((await baixar(n)).status, 404, n);
+  });
+  await prova("falha ao copiar: avisa o dono uma vez e guarda as anteriores", async () => {
+    const antes = avisos().length;
+    await api("PUT", "/avisos", { ligado: true, numero: DONO });
+    const diaria = naPasta().find((n) => n.length === 21);
+    renameSync(path.join(COPIAS, diaria), path.join(COPIAS, "garimpo-2020-01-01.db"));
+    // O arquivo temporário vira uma pasta com conteúdo: a cópia não consegue gravar.
+    execFileSync("mkdir", ["-p", path.join(COPIAS, `.${diaria}.parte`, "x")]);
+    assert.ok(await ate(() => avisos().length === antes + 1), "não avisou");
+    assert.match(avisos().at(-1).texto, /cópia diária da base falhou/);
+    assert.ok(naPasta().includes("garimpo-2020-01-01.db"));
+    assert.ok((await api("GET", "/copias")).falha.erro);
+    await dorme(2500);
+    assert.equal(avisos().length, antes + 1);
+  });
+  await prova("app novo com a cópia no lugar do banco volta com os dados", async () => {
+    const r = await api("GET", "/copias");
+    const escolhida = r.copias.find((c) => !c.diaria);
+    app.kill("SIGKILL"); await dorme(500);
+    db.close();
+    renameSync(BANCO, `${BANCO}.antigo`);
+    renameSync(path.join(COPIAS, escolhida.arquivo), BANCO);
+    await subir();
+    const l = await api("GET", "/negocios?limite=200");
+    assert.equal(l.status, 200);
+    assert.equal(l.negocios.length, escolhida.negocios);
   });
   parte = "envio";
   await prova("aviso que não saiu antes de um reinício sai depois", async () => {
