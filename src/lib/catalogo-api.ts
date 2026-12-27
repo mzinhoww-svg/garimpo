@@ -55,6 +55,7 @@ export const ROTAS: RotaApi[] = [
   { area: "travas", metodo: "PUT", caminho: "/api/v1/avisos", faz: "Liga, desliga ou muda o número dos avisos. testar=true manda uma mensagem de teste.", corpo: { ligado: true, numero: "65999990000", testar: true } },
   // Régua
   { area: "regua", metodo: "GET", caminho: "/api/v1/regua", faz: "Régua de comunicação: ligada ou não, limites e, de cada negócio, a próxima mensagem (sequência, passo, data) ou por que ela não sai." },
+  { area: "regua", metodo: "GET", caminho: "/api/v1/regua/textos", faz: "Textos de cada passo (versões A e B), quantas vezes cada um saiu e o que trouxe em até 7 dias: resposta, visita, proposta, venda e pedido para parar. Mostra também o que saiu do ar e a sugestão da IA que espera o dono. Mudar texto é só no painel." },
   { area: "regua", metodo: "POST", caminho: "/api/v1/regua/{negocioId}", faz: "Mexe na régua de um negócio. pausar: segura. devolver: volta para a régua (também depois de alguém assumir a conversa). pular: marca o passo da vez como feito, sem enviar. Ligar a régua e aprovar textos é só no painel.", corpo: { acao: "pausar|devolver|pular" } },
   // Custos
   { area: "custos", metodo: "GET", caminho: "/api/v1/custos", faz: "Quanto a IA, a transcrição e a voz gastaram: por modelo, função, conversa, agente externo e dia.", consulta: { periodo: "hoje|7d|30d|mes" } },

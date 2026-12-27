@@ -482,7 +482,13 @@ model MensagemRegua {
   versao    String
   edicao    Int      @default(1)
   texto     String
+  /// Só as ativas são enviadas: no máximo uma por versão em cada passo.
   ativa     Boolean  @default(true)
+  /// ATIVA | EDITADA | RETIRADA (perdeu para a outra) | SUSPENSA (pedidos para parar) | SUGERIDA (espera o dono) | RECUSADA
+  situacao  String   @default("ATIVA")
+  /// Por que saiu do ar.
+  motivo    String?
+  saiuEm    DateTime?
   criadoEm  DateTime @default(now())
   toques    Toque[]
 

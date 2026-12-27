@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 
 import type { Resultado } from "@/components/cliente";
 import { configPrecos, salvarPrecos, salvarRegua } from "@/lib/config";
-import { aprovarTexto, devolverNegocio, ligarRegua, pausarNegocio, pularPasso, salvarTexto } from "@/lib/regua";
+import { aprovarTexto, devolverNegocio, ligarRegua, pausarNegocio, pularPasso } from "@/lib/regua";
+import { ehSequencia, SEQUENCIAS } from "@/lib/regua-regras";
+import { aprovarSugestao, ehVersao, escreverVersao, pedirVersao, recusarSugestao, salvarTexto } from "@/lib/regua-textos";
 import { exigirUsuario } from "@/lib/sessao";
 
 const inteiro = (f: FormData, k: string, min: number, max: number) => {
@@ -69,4 +71,40 @@ export async function editarTexto(id: string, _: Resultado, f: FormData): Promis
   if (problema) return { ok: false, mensagem: problema };
   revalidatePath("/regua");
   return { ok: true, mensagem: "Salvo. Vale para as próximas." };
+}
+
+const lugarExiste = (s: string, passo: number, versao: string) => ehSequencia(s) && Number.isInteger(passo) && passo >= 1 && passo <= SEQUENCIAS[s].passos.length && ehVersao(versao);
+const SEM_LUGAR = { ok: false, mensagem: "Este passo não existe." };
+
+/** Texto escrito por você no lugar de uma versão que saiu do ar. */
+export async function escreverNova(sequencia: string, passo: number, versao: string, _: Resultado, f: FormData): Promise<Resultado> {
+  await exigirUsuario();
+  if (!lugarExiste(sequencia, passo, versao) || !ehVersao(versao)) return SEM_LUGAR;
+  const problema = await escreverVersao(sequencia, passo, versao, String(f.get("texto") ?? ""));
+  if (problema) return { ok: false, mensagem: problema };
+  revalidatePath("/regua");
+  return { ok: true, mensagem: "No ar. Vale para as próximas." };
+}
+
+export async function pedirNova(sequencia: string, passo: number, versao: string): Promise<Resultado> {
+  await exigirUsuario();
+  if (!lugarExiste(sequencia, passo, versao) || !ehSequencia(sequencia) || !ehVersao(versao)) return SEM_LUGAR;
+  const problema = await pedirVersao(sequencia, passo, versao);
+  if (problema) return { ok: false, mensagem: problema };
+  revalidatePath("/regua");
+  return { ok: true, mensagem: "Sugestão pronta. Ela só sai com o seu sim." };
+}
+
+export async function aprovarNova(id: string, _: Resultado, f: FormData): Promise<Resultado> {
+  await exigirUsuario();
+  const problema = await aprovarSugestao(id, String(f.get("texto") ?? ""));
+  if (problema) return { ok: false, mensagem: problema };
+  revalidatePath("/regua");
+  return { ok: true, mensagem: "No ar. Vale para as próximas." };
+}
+
+export async function recusarNova(id: string) {
+  await exigirUsuario();
+  await recusarSugestao(id);
+  revalidatePath("/regua");
 }

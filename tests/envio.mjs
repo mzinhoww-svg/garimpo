@@ -3,7 +3,7 @@
  * novo e WhatsApp e IA de mentira. Nada sai para a internet.
  *
  *   npm run build && npm run test:envio
- *   PARTE=envio, robo, regua, venda ou copias roda só uma parte (elas podem rodar juntas).
+ *   PARTE=envio, robo, regua, venda, textos ou copias roda só uma parte (elas podem rodar juntas).
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import path from "node:path";
 const PASTA = mkdtempSync(path.join(os.tmpdir(), "garimpo-teste-"));
 const BANCO = path.join(PASTA, "t.db");
 const PARTE = process.env.PARTE ?? "";
-const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "venda" ? 40 : PARTE === "copias" ? 30 : 0));
+const [APP, WA, IA] = [3911, 3912, 3913].map((p) => p + (PARTE === "robo" ? 10 : PARTE === "regua" ? 20 : PARTE === "venda" ? 40 : PARTE === "copias" ? 30 : PARTE === "textos" ? 50 : 0));
 const CHAVE = "gar_chavedeteste123";
 const DONO = "5511900000001";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -809,6 +809,82 @@ try {
     const { vigente } = (await api("GET", `/negocios/${n.id}`)).preco;
     assert.deepEqual([vigente.valor, vigente.validaAte], [90000, null]);
   });
+  // ---------------------------------------------------------------- textos que aprendem
+  parte = "textos";
+  if (!PARTE || PARTE === "textos") {
+    config("ativo.ia", "compativel");
+    await api("PUT", "/conversas/ia", { modo: "desligado" });
+    await api("PUT", "/avisos", { ligado: true, numero: DONO });
+    await api("PUT", "/travas", { id: "horario", ligado: true, inicio: "00:00", fim: "23:59", dias: [0, 1, 2, 3, 4, 5, 6] });
+  }
+  const lugar = async (sequencia, passo, versao) => (await api("GET", "/regua/textos")).textos.find((t) => t.sequencia === sequencia && t.passo === passo).lugares.find((l) => l.versao === versao);
+  const ativoDe = (sequencia, passo, versao) => db.prepare("select id, texto from MensagemRegua where sequencia=? and passo=? and versao=? and ativa=1").get(sequencia, passo, versao);
+  /** Envios de 10 dias atrás com o que veio depois de cada um. */
+  let velho = 0;
+  const jaSairam = (sequencia, passo, versao, quantos, x = {}) => {
+    const m = ativoDe(sequencia, passo, versao);
+    for (let i = 0; i < quantos; i++) {
+      const id = `v${++velho}`;
+      db.prepare("insert into Negocio(id,nome,etapa,criadoEm,atualizadoEm) values(?,?,'DESCARTADO',?,?)").run(id, id, noBanco(20 * DIA), noBanco(0));
+      db.prepare("insert into Toque(id,negocioId,sequencia,passo,ciclo,mensagemId,versao,ramo,hora,status,criadoEm) values(?,?,?,?,'0',?,?,'outros',10,'ENVIADO',?)").run(id, id, sequencia, passo, m.id, versao, noBanco(10 * DIA));
+      const evento = (tipo, texto, automatica = 0) => db.prepare("insert into Evento(id,negocioId,agente,tipo,texto,automatica,criadoEm) values(?,?,'CONVERSA',?,?,?,?)").run(`${id}${tipo}${automatica}`, id, tipo, texto, automatica, noBanco(9 * DIA));
+      if (i < (x.robos ?? 0)) evento("RESPOSTA_RECEBIDA", "Olá! Digite 1", 1);
+      if (i < (x.respostas ?? 0)) evento("RESPOSTA_RECEBIDA", "quero ver");
+      if (i < (x.paradas ?? 0)) evento("NOTA", "Pediu para não receber mais mensagens. Conversa parada.");
+    }
+    return m;
+  };
+  await prova("resultado de cada versão: robô não conta, gente conta", async () => {
+    await api("GET", "/regua/textos");
+    jaSairam("SUMIU", 1, "A", 10, { robos: 5, respostas: 3 });
+    const { placar } = (await lugar("SUMIU", 1, "A")).noAr;
+    assert.deepEqual([placar.enviados, placar.maduros, placar.respostas, placar.paradas], [10, 10, 3, 0]);
+  });
+  await prova("20 envios e 2 pedidos para parar: a versão sai do ar, a IA sugere outra e nada dela é enviado", async () => {
+    const a = jaSairam("SEM_RESPOSTA", 1, "A", 20, { paradas: 2 });
+    resposta = "Oi! Montei uma página de exemplo para a [negócio]. Quer dar uma olhada?";
+    const antes = avisos().length;
+    const ns = await Promise.all([parado(), parado(), parado()]);
+    regua();
+    assert.ok(await ate(() => ns.every((n) => para(n).length === 2)), "não enviou");
+    assert.equal(db.prepare("select situacao from MensagemRegua where id=?").get(a.id).situacao, "SUSPENSA");
+    for (const n of ns) assert.equal(toques(n)[0].versao, "B");
+    const l = await lugar("SEM_RESPOSTA", 1, "A");
+    assert.equal(l.noAr, null); assert.match(l.saiu.motivo, /2 de 20/); assert.equal(l.sugestao.texto, resposta);
+    assert.ok(await ate(() => avisos().length === antes + 1), "não avisou"); assert.match(avisos().at(-1).texto, /saiu do ar[\s\S]*versão A[\s\S]*com o seu sim/);
+    desligar();
+  });
+  await prova("as duas fora do ar: o passo espera, ninguém é pausado e os outros passos andam", async () => {
+    resposta = { acao: "nada" };
+    jaSairam("SEM_RESPOSTA", 1, "B", 40, { paradas: 9 });
+    const preso = await parado();
+    const segue = await parado(9);
+    envelhecer(segue, 0);
+    regua();
+    assert.ok(await ate(() => para(segue).length === 2), "o passo 2 não saiu");
+    await dorme(2500);
+    assert.equal(para(preso).length, 1);
+    assert.equal((await naFila(preso)).estado, "AGENDADA");
+    assert.equal(await lugar("SEM_RESPOSTA", 1, "B").then((l) => l.noAr), null);
+    // Textos de fábrica não voltam sozinhos.
+    assert.equal(db.prepare("select count(*) c from MensagemRegua where sequencia='SEM_RESPOSTA' and passo=1 and ativa=1").get().c, 0);
+    desligar();
+    await api("POST", `/regua/${preso.id}`, { acao: "pausar" });
+  });
+  await prova("60 envios de cada: a que perde sai do ar e a melhor segue", async () => {
+    resposta = "Fica R$ 500 no Pix, topa?"; // Preço escrito à mão: a sugestão não serve.
+    jaSairam("SEM_RESPOSTA", 2, "A", 60, { respostas: 18 });
+    const b = jaSairam("SEM_RESPOSTA", 2, "B", 60, { respostas: 2 });
+    const n = await parado(9);
+    regua();
+    assert.ok(await ate(() => para(n).length === 2), "não enviou");
+    assert.equal(toques(n)[0].versao, "A");
+    const l = await lugar("SEM_RESPOSTA", 2, "B");
+    assert.match(l.saiu.motivo, /3% de respostas em 60 envios, contra 30% da versão A/); assert.equal(l.sugestao, null);
+    assert.equal(db.prepare("select situacao from MensagemRegua where id=?").get(b.id).situacao, "RETIRADA");
+    desligar();
+  });
+
   parte = "copias";
   const COPIAS = path.join(PASTA, "copias");
   const naPasta = () => (existsSync(COPIAS) ? readdirSync(COPIAS).sort() : []);
