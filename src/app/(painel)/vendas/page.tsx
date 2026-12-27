@@ -7,8 +7,9 @@ import { configAvisos, configResumo } from "@/lib/config";
 import { db } from "@/lib/db";
 import { NOME_ETAPA, type Etapa } from "@/lib/etapas";
 import { RAMOS, SEQUENCIAS } from "@/lib/regua-regras";
+import { exigirUsuario } from "@/lib/sessao";
 import { lerVendas } from "@/lib/vendas";
-import { abrirPor, chaveCidade, CORTES, diaIso, ehLista, emPct, emReais, FAIXAS, LISTAS, listaDe, PERIODOS, SO_ABERTURA, type Contas, type Corte, type Lista } from "@/lib/vendas-regras";
+import { abrirPor, chaveCidade, CORTES, dentro, diaIso, ehLista, emPct, emReais, FAIXAS, LISTAS, listaDe, nomeCidade, PERIODOS, SO_ABERTURA, type Contas, type Corte, type Lista } from "@/lib/vendas-regras";
 
 export const metadata = { title: "Vendas" };
 
@@ -37,11 +38,12 @@ function Numero({ rotulo, valor, apoio, href }: { rotulo: string; valor: string;
 }
 
 export default async function Vendas({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  await exigirUsuario();
   const q: Consulta = Object.fromEntries(Object.entries(await searchParams).map(([k, v]) => [k, (Array.isArray(v) ? v[0] : v) || undefined]));
   const [{ fichas, periodo, filtros, precoCheio, dolar, painel: p }, resumo, avisos] = await Promise.all([lerVendas(q), configResumo(), configAvisos()]);
   const c = p.contas;
   const por = (q.por && Object.hasOwn(CORTES, q.por) ? q.por : "ramo") as Corte;
-  const grupos = abrirPor(p.fichas, por, precoCheio);
+  const grupos = abrirPor(p.fichas, por, precoCheio, filtros);
   const lista = ehLista(q.lista) ? q.lista : null;
   const abertos = lista ? listaDe(p, lista) : [];
   const etapas = new Map((await db.negocio.findMany({ where: { id: { in: abertos.map((f) => f.id) } }, select: { id: true, etapa: true } })).map((n) => [n.id, n.etapa as Etapa]));
@@ -54,9 +56,15 @@ export default async function Vendas({ searchParams }: { searchParams: Promise<R
     return `/vendas?${new URLSearchParams(Object.entries(n).filter((x): x is [string, string] => !!x[1]))}${ancora}`;
   };
   const abrir = (l: Lista | "recebidos", troca: Consulta = {}) => ir({ ...troca, lista: l }, "#lista");
-  const doGrupo = (chave: string): Consulta => (por === "semana" ? { p: undefined, de: chave, ate: diaIso(new Date(new Date(`${chave}T12:00:00Z`).getTime() + 6 * 86_400_000)) } : { [por]: chave });
+  /** Da semana, só os dias que estão no período. */
+  const daSemana = (segunda: string): Consulta => {
+    const domingo = diaIso(new Date(new Date(`${segunda}T12:00:00Z`).getTime() + 6 * 86_400_000));
+    const [de, ate] = [periodo.de ? diaIso(periodo.de) : segunda, diaIso(new Date(periodo.ate.getTime() - 1))];
+    return { p: undefined, de: de > segunda ? de : segunda, ate: ate < domingo ? ate : domingo };
+  };
+  const doGrupo = (chave: string): Consulta => (por === "semana" ? daSemana(chave) : { [por]: chave });
 
-  const cidades = [...new Map(fichas.map((f) => [chaveCidade(f.cidade), f.cidade.split(/[,/(]| - /)[0].trim() || "Sem cidade"]))].sort((a, b) => a[1].localeCompare(b[1]));
+  const cidades = [...new Map(fichas.map((f) => [chaveCidade(f.cidade), nomeCidade(f.cidade) || "Sem cidade"]))].sort((a, b) => a[1].localeCompare(b[1]));
   const escolhas: [keyof typeof filtros, string, [string, string][]][] = [
     ["ramo", "Ramo", Object.entries(RAMOS).map(([k, r]) => [k, r.nome])],
     ["cidade", "Cidade", cidades],
@@ -131,10 +139,10 @@ export default async function Vendas({ searchParams }: { searchParams: Promise<R
 
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Numero rotulo="Dinheiro que entrou no período" valor={emReais(p.valorRecebido)} apoio={`${plural(p.recebidos.length, "negócio pagou", "negócios pagaram")}, contatados em qualquer data`} href={abrir("recebidos")} />
-            <Numero rotulo="Desconto médio" valor={c.descontoMedio === null ? "Sem vendas" : emPct(c.descontoMedio)} apoio={`${plural(c.desconto, "negócio recebeu", "negócios receberam")} oferta com desconto; preço cheio de ${emReais(precoCheio)}`} href={abrir("desconto")} />
+            <Numero rotulo="Desconto médio" valor={c.descontoMedio === null ? "Sem dados" : emPct(c.descontoMedio)} apoio={`${plural(c.desconto, "negócio recebeu", "negócios receberam")} oferta com desconto; preço cheio de ${emReais(precoCheio)}`} href={abrir("desconto")} />
             <Numero rotulo="Custo por venda" valor={c.custoPorVendaMicro === null ? "Sem vendas" : custo(c.custoPorVendaMicro)} apoio={`${custo(c.custoMicro)} de IA e voz com os contatados do período`} />
             <Numero rotulo="Vendido para os contatados" valor={emReais(c.valorPago)} apoio={plural(c.pagaram, "venda", "vendas")} href={abrir("pagaram")} />
-            <Numero rotulo="Ligações" valor={String(c.totalLigacoes)} apoio={`${plural(c.atendidas, "atendida", "atendidas")}, para ${plural(c.ligacoes, "negócio", "negócios")}`} href={abrir("ligacoes")} />
+            <Numero rotulo="Ligações" valor={String(c.totalLigacoes)} apoio={`${plural(c.atendidas, "atendida", "atendidas")}, para ${plural(c.ligacoes, "negócio contatado", "negócios contatados")} no período`} href={abrir("ligacoes")} />
             <Numero rotulo="Pediram para parar" valor={String(c.pararam)} apoio={`${emPct(c.taxas.parada)} dos contatados`} href={abrir("pararam")} />
           </div>
 
@@ -190,7 +198,7 @@ export default async function Vendas({ searchParams }: { searchParams: Promise<R
                         <Link href={`/negocios/${f.id}`} className="block truncate text-[14px] font-semibold hover:underline">{f.nome}</Link>
                         <span className="block text-[13px] text-tinta-3">{[RAMOS[f.ramo].nome, f.cidade, `contato em ${dataHora(f.contato)}`].filter(Boolean).join(", ")}</span>
                       </span>
-                      {f.pago !== null && <span className="num text-[14px]">{emReais(f.pago)}</span>}
+                      {f.pago !== null && <span className="num text-[14px]">{emReais(lista === "recebidos" ? f.pagamentos.reduce((s, x) => s + (dentro(x.em, periodo) ? x.valor : 0), 0) : f.pago)}</span>}
                       <SeloEtapa etapa={etapas.get(f.id) ?? "CONTATADO"} nome={NOME_ETAPA[etapas.get(f.id) ?? "CONTATADO"]} />
                     </li>
                   ))}
@@ -217,7 +225,7 @@ export default async function Vendas({ searchParams }: { searchParams: Promise<R
         <ul className="mt-3 flex list-disc flex-col gap-1.5 pl-5 text-tinta-2">
           <li>Respondeu: uma pessoa escreveu até 7 dias depois da nossa última mensagem. Resposta automática e pedido para parar não contam.</li>
           <li>Viu a prévia: ficou 10 segundos ou mais, rolou metade da página ou clicou em algo, depois do primeiro contato.</li>
-          <li>Proposta: ouviu um preço depois de responder. Quem pagou conta como se tivesse passado por todas essas etapas.</li>
+          <li>Proposta: ouviu um preço depois de responder. Quem pagou conta também como quem respondeu e recebeu proposta.</li>
           <li>Pagou: Pix confirmado, ou negócio movido para Fechado. Cobrança sem negócio ligado a ela não entra aqui.</li>
           <li>Desconto médio: quanto a média paga ficou abaixo do preço cheio atual.</li>
           <li>Números de teste, cadastrados em Travas, ficam de fora.</li>

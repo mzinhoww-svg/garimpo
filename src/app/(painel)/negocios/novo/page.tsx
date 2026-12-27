@@ -2,10 +2,12 @@ import { CampoCidade } from "@/components/campo-cidade";
 import { novoNegocio } from "@/acoes/operacao";
 import { Enviar, Form } from "@/components/cliente";
 import { Cabecalho, Campo } from "@/components/ui";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Cadastrar negócio" };
 
-export default function NovoNegocio() {
+export default async function NovoNegocio() {
+  await exigirUsuario();
   return (
     <>
       <Cabecalho titulo="Cadastrar negócio" voltar={{ href: "/esteira", texto: "Esteira" }} sub="Se já existir um com o mesmo WhatsApp, você cai nele em vez de duplicar." />

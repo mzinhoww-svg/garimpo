@@ -7,6 +7,7 @@ import { Icone, iconeDaSkill } from "@/components/icones";
 import { Interruptor } from "@/components/interruptor";
 import { Cabecalho, Campo, Vazio } from "@/components/ui";
 import { db } from "@/lib/db";
+import { exigirUsuario } from "@/lib/sessao";
 import { REPO_PADRAO } from "@/lib/skills";
 
 export const metadata = { title: "Skills dos agentes" };
@@ -26,6 +27,7 @@ function legivel(slug: string) {
 }
 
 export default async function Skills() {
+  await exigirUsuario();
   const skills = await db.skill.findMany({ orderBy: { slug: "asc" }, select: { id: true, slug: true, descricao: true, ativa: true, origem: true, conteudo: true } });
   const ativas = skills.filter((s) => s.ativa).length;
   const leitura = Math.round(skills.filter((s) => s.ativa).reduce((t, s) => t + s.conteudo.split(/\s+/).length, 0) / 220);

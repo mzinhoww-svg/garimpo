@@ -11,6 +11,7 @@ import { mesmoPublico, tendencia, type Placar } from "@/lib/aprendizado-regras";
 import { filaDaRegua, paradasDaSemana, type ItemRegua } from "@/lib/regua";
 import { chaveDe, LACUNAS, SEQUENCIAS, type Sequencia } from "@/lib/regua-regras";
 import { quadroDeTextos, type LugarDeTexto } from "@/lib/regua-textos";
+import { exigirUsuario } from "@/lib/sessao";
 import { lerExtras } from "@/lib/travas";
 import { situacaoWhatsapp } from "@/lib/whatsapp";
 
@@ -84,6 +85,7 @@ function Lugar({ sequencia, passo, l }: { sequencia: Sequencia; passo: number; l
 }
 
 export default async function PaginaRegua() {
+  await exigirUsuario();
   const agora = new Date();
   const [c, conversa, extras, hoje, fila, textos, wa, precos] = await Promise.all([configRegua(), configConversa(), lerExtras(), enviosDeHoje(), filaDaRegua(), quadroDeTextos(), situacaoWhatsapp(), configPrecos()]);
   const [semana, saidas] = await Promise.all([paradasDaSemana(c), db.toque.count({ where: { status: { not: "PULADO" } } })]);

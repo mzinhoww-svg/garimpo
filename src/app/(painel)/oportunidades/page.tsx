@@ -4,11 +4,13 @@ import { PainelOportunidades } from "@/components/painel-oportunidades";
 import { configOferta } from "@/lib/config";
 import { pesoDoSite } from "@/lib/oferta";
 import { carregarOportunidades } from "@/lib/oportunidades";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Oportunidades" };
 export const dynamic = "force-dynamic";
 
 export default async function Oportunidades({ searchParams }: { searchParams: Promise<{ busca?: string }> }) {
+  await exigirUsuario();
   const { busca } = await searchParams;
   const [{ pistas, buscas, total, cortado }, oferta] = await Promise.all([carregarOportunidades(), configOferta()]);
   return (

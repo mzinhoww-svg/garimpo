@@ -58,15 +58,20 @@ export type Ficha = {
 };
 
 /** "Cuiabá", "cuiaba - MT" e "Cuiabá, MT" são a mesma cidade. */
-const nomeCidade = (c: string) => c.split(/[,/(]| - /)[0].trim();
+export const nomeCidade = (c: string) => c.split(/[,/(]| - /)[0].trim().replace(/[\s-]+[A-Z]{2}$/, "");
 export const chaveCidade = (c: string) => normalizar(nomeCidade(c)).trim() || "sem-cidade";
 
-/** Alguém respondeu em até 7 dias da nossa mensagem anterior. O próprio pedido para parar não é resposta. */
-function respondeuNoPrazo(f: FatosVenda): boolean {
-  const ms = (ds: Date[]) => ds.map((d) => d.getTime()).sort((a, b) => a - b);
+const ms = (ds: Date[]) => ds.map((d) => d.getTime()).sort((a, b) => a - b);
+
+/** O que a pessoa escreveu, sem o próprio pedido para parar. */
+function conversa(f: FatosVenda): number[] {
   const parou = ms(f.paradas)[0];
-  let respostas = ms(f.respostas);
-  if (parou !== undefined) respostas = respostas.filter((r) => r <= parou).slice(0, -1);
+  const respostas = ms(f.respostas);
+  return parou === undefined ? respostas : respostas.filter((r) => r <= parou).slice(0, -1);
+}
+
+/** Alguém respondeu em até 7 dias da nossa mensagem anterior. */
+function respondeuNoPrazo(f: FatosVenda, respostas: number[]): boolean {
   const nossas = ms(f.nossas.map((n) => n.em));
   return respostas.some((r) => {
     const antes = nossas.findLast((n) => n < r);
@@ -78,9 +83,12 @@ function respondeuNoPrazo(f: FatosVenda): boolean {
 export function fichaDe(f: FatosVenda): Ficha | null {
   if (!f.nossas.length) return null;
   const contato = f.nossas.reduce((a, n) => (n.em < a ? n.em : a), f.nossas[0].em);
-  const pagamentos = f.pagamentos.length || f.etapa !== "FECHADO" ? f.pagamentos : [{ valor: f.valorFechado ?? 0, em: f.etapaEm ?? contato }];
+  // O que passou do Pix foi recebido por fora: vale a data em que o negócio foi fechado.
+  const porFora = f.etapa === "FECHADO" ? (f.valorFechado ?? 0) - f.pagamentos.reduce((s, p) => s + p.valor, 0) : 0;
+  const pagamentos = porFora > 0 || (f.etapa === "FECHADO" && !f.pagamentos.length) ? [...f.pagamentos, { valor: porFora, em: f.etapaEm ?? contato }] : f.pagamentos;
   const pago = pagamentos.length ? pagamentos.reduce((s, p) => s + p.valor, 0) : null;
-  const gente = f.respostas.some((r) => r > contato);
+  const respostas = conversa(f);
+  const gente = respostas.some((r) => r > contato.getTime());
   const proposta = pago !== null || (f.ofertas.length > 0 && gente);
   const viu = f.visitas.some((v) => v > contato);
   return {
@@ -93,7 +101,7 @@ export function fichaDe(f: FatosVenda): Ficha | null {
     envios: f.envios,
     link: viu || f.previas.some((p) => p.enviada || f.nossas.some((n) => n.texto.includes(p.slug) || (!!p.linkPublico && n.texto.includes(p.linkPublico)))),
     viu,
-    respondeu: proposta || respondeuNoPrazo(f),
+    respondeu: proposta || respondeuNoPrazo(f, respostas),
     proposta,
     pago,
     pagamentos,
@@ -122,7 +130,7 @@ export function periodoDe(p: { p?: string; de?: string; ate?: string }, agora = 
   const amanha = new Date(inicioDoDia(agora).getTime() + DIA);
   const dia = (s?: string) => {
     const d = s && /^\d{4}-\d\d-\d\d$/.test(s) ? new Date(`${s}T12:00:00Z`) : null;
-    return d && !Number.isNaN(d.getTime()) ? inicioDoDia(d) : null;
+    return d && !Number.isNaN(d.getTime()) && s! >= "2020" && diaIso(d) === s ? inicioDoDia(d) : null;
   };
   const [de, ate] = [dia(p.de), dia(p.ate)];
   if ((de || ate) && !(de && ate && de > ate)) return { id: "", de, ate: ate ? new Date(ate.getTime() + DIA) : amanha, nome: de && ate ? `${diaCurto(de)} a ${diaCurto(ate)}` : de ? `Desde ${diaCurto(de)}` : `Até ${diaCurto(ate!)}` };
@@ -144,13 +152,14 @@ export const SO_ABERTURA = "ABERTURA";
 
 export type Filtros = { ramo?: string; cidade?: string; sequencia?: string; versao?: string; faixa?: string };
 
+const doFiltro = (e: { sequencia: string; versao: string | null }, x: Filtros) => (!x.sequencia || e.sequencia === x.sequencia) && (!x.versao || e.versao === x.versao);
 export const passaNosFiltros = (f: Ficha, x: Filtros) =>
   (!x.ramo || f.ramo === x.ramo) &&
   (!x.cidade || chaveCidade(f.cidade) === x.cidade) &&
   (!x.faixa || faixaDe(f.hora) === x.faixa) &&
-  (x.sequencia === SO_ABERTURA ? !f.envios.length : (!x.sequencia && !x.versao) || f.envios.some((e) => (!x.sequencia || e.sequencia === x.sequencia) && (!x.versao || e.versao === x.versao)));
+  (x.sequencia === SO_ABERTURA ? !f.envios.length : (!x.sequencia && !x.versao) || f.envios.some((e) => doFiltro(e, x)));
 
-const dentro = (d: Date, p: Periodo) => (!p.de || d >= p.de) && d < p.ate;
+export const dentro = (d: Date, p: Periodo) => (!p.de || d >= p.de) && d < p.ate;
 
 // ------------------------------------------------------------------ contas
 
@@ -193,7 +202,7 @@ export function contar(fs: Ficha[], precoCheio: number): Contas {
     taxas: { visita: taxa(n.viram, n.link), resposta: taxa(n.responderam, n.contatados), proposta: taxa(n.proposta, n.responderam), fechamento: taxa(n.pagaram, n.proposta), parada: taxa(n.pararam, n.contatados) },
     valorPago,
     // Fechado à mão sem valor não entra na média.
-    descontoMedio: comValor.length ? (precoCheio - valorPago / comValor.length) / precoCheio : null,
+    descontoMedio: comValor.length ? Math.max(0, precoCheio - valorPago / comValor.length) / precoCheio : null,
     custoMicro,
     custoPorVendaMicro: n.pagaram ? custoMicro / n.pagaram : null,
     totalLigacoes: soma((f) => f.ligacoes),
@@ -206,7 +215,7 @@ export type Corte = keyof typeof CORTES;
 export type Grupo = { chave: string; nome: string; contas: Contas };
 
 /** A mesma conta, aberta por um corte. Fora sequência, cada negócio cai em um grupo só: a soma é o total. */
-export function abrirPor(fs: Ficha[], corte: Corte, precoCheio: number): Grupo[] {
+export function abrirPor(fs: Ficha[], corte: Corte, precoCheio: number, filtros: Filtros = {}): Grupo[] {
   const grupos = new Map<string, { nome: string; fs: Ficha[]; ordem: number }>();
   const por = (chave: string, nome: string, ordem: number, f: Ficha) => {
     const g = grupos.get(chave) ?? { nome, fs: [], ordem };
@@ -221,7 +230,8 @@ export function abrirPor(fs: Ficha[], corte: Corte, precoCheio: number): Grupo[]
       const s = inicioDaSemana(f.contato);
       por(diaIso(s), `${diaCurto(s)} a ${diaCurto(new Date(s.getTime() + 6 * DIA))}`, s.getTime(), f);
     } else {
-      const seqs = [...new Set(f.envios.map((e) => e.sequencia))];
+      // Só os envios que passam no filtro: o clique na linha abre os mesmos negócios.
+      const seqs = [...new Set(f.envios.filter((e) => doFiltro(e, filtros)).map((e) => e.sequencia))];
       if (!seqs.length) por(SO_ABERTURA, "Só a abertura", 0, f);
       for (const s of seqs) por(s, SEQUENCIAS[s as Sequencia]?.nome ?? s, 0, f);
     }

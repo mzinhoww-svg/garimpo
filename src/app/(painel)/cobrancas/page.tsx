@@ -8,6 +8,7 @@ import { Avatar, Cabecalho, Campo, dataHora, quando, Vazio } from "@/components/
 import { ativo, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { brl } from "@/lib/etapas";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Cobranças" };
 
@@ -22,6 +23,7 @@ const STATUS: Record<string, { nome: string; cor: string }> = {
 };
 
 export default async function Cobrancas() {
+  await exigirUsuario();
   const [lista, checkout, base, pagas, abertas] = await Promise.all([
     db.cobranca.findMany({ orderBy: { criadoEm: "desc" }, take: 100, include: { negocio: { select: { id: true, nome: true } } } }),
     ativo("checkout"),

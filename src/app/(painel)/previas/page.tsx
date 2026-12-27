@@ -7,10 +7,12 @@ import { enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { marcacoes } from "@/lib/modelos";
 import { garantirModelosProntos } from "@/lib/semente";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Prévias e modelos" };
 
 export default async function Previas() {
+  await exigirUsuario();
   await garantirModelosProntos();
   const [modelos, previas, base] = await Promise.all([
     db.modelo.findMany({ orderBy: { atualizadoEm: "desc" }, include: { _count: { select: { previas: true } } } }),

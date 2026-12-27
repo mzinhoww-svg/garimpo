@@ -11,11 +11,11 @@ export async function register() {
       const { andarCobrancas } = await import("@/lib/cobrancas");
       await andarCobrancas().catch((e) => console.error("[cobrancas]", e instanceof Error ? e.message : e));
       const { andarRegua } = await import("@/lib/regua");
-      await andarRegua();
+      await andarRegua().catch((e) => console.error("[regua]", e instanceof Error ? e.message : e));
       const { mandarResumoDaSemana } = await import("@/lib/vendas");
       await mandarResumoDaSemana().catch((e) => console.error("[resumo]", e instanceof Error ? e.message : e));
     } catch (e) {
-      console.error("[regua]", e instanceof Error ? e.message : e);
+      console.error("[relogio]", e instanceof Error ? e.message : e);
     } finally {
       rodando = false;
     }

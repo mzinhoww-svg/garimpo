@@ -9,6 +9,7 @@ import { registrarEvento, type Autor } from "@/lib/negocios";
 import { PRECOS_PADRAO } from "@/lib/precos-regras";
 import { pausarNegocio } from "@/lib/regua";
 import { VIU } from "@/lib/regua-textos";
+import { mesmoNumero } from "@/lib/telefone";
 import { diaIso, fichaDe, inicioDaSemana, painelDe, periodoDe, periodosDoResumo, textoDoResumo, vezDoResumo, type Ficha, type Filtros } from "@/lib/vendas-regras";
 
 /** Painel de vendas: junta o que está no banco. As contas ficam em vendas-regras.ts. */
@@ -28,7 +29,7 @@ async function lerFichas(): Promise<Ficha[]> {
   const [{ numerosTeste }, negocios, eventos, visitas, gastos] = await Promise.all([
     configConversa(),
     db.negocio.findMany({
-      where: { OR: [{ contatadoEm: { not: null } }, { eventos: { some: { tipo: "MENSAGEM_ENVIADA" } } }, { cobrancas: { some: { status: "PAGA" } } }] },
+      where: { OR: [{ contatadoEm: { not: null } }, { eventos: { some: { tipo: { in: ["MENSAGEM_ENVIADA", "LIGACAO"] } } } }, { cobrancas: { some: { status: "PAGA" } } }] },
       select: {
         id: true, nome: true, categoria: true, cidade: true, whatsapp: true, etapa: true, etapaEm: true, valorFechado: true, contatadoEm: true,
         previas: { select: { slug: true, linkPublico: true, status: true } },
@@ -51,13 +52,13 @@ async function lerFichas(): Promise<Ficha[]> {
   const custo = new Map(gastos.map((g) => [g.negocioId, g._sum.custoMicro ?? 0]));
 
   return negocios.flatMap((n) => {
-    if (n.whatsapp && numerosTeste.includes(n.whatsapp)) return [];
+    if (mesmoNumero(n.whatsapp, numerosTeste)) return [];
     const es = ev.get(n.id) ?? [];
     const datas = (tipo: string) => es.filter((e) => e.tipo === tipo).map((e) => e.criadoEm);
     const pagamentos = n.cobrancas.map((c) => ({ valor: c.valor, em: c.pagaEm ?? c.criadoEm }));
     const nossas = es.filter((e) => e.tipo === "MENSAGEM_ENVIADA").map((e) => ({ em: e.criadoEm, texto: e.texto }));
-    // Contato feito fora do Garimpo: vale a data anotada, ou a do pagamento.
-    const semMensagem = n.contatadoEm ?? pagamentos[0]?.em;
+    // Contato feito fora do WhatsApp do Garimpo: vale a data anotada, a da ligação ou a do pagamento.
+    const semMensagem = n.contatadoEm ?? datas("LIGACAO").sort((a, b) => a.getTime() - b.getTime())[0] ?? pagamentos[0]?.em;
     const f = fichaDe({
       ...n,
       nossas: nossas.length || !semMensagem ? nossas : [{ em: semMensagem, texto: "" }],
@@ -102,8 +103,9 @@ export async function mandarResumoDaSemana(agora = new Date()): Promise<void> {
   if (!vezDoResumo(agora)) return;
   const [r, a] = await Promise.all([configResumo(), configAvisos()]);
   if (!r.ligado || !a.ligado || !a.numero) return;
-  if (await db.aviso.findFirst({ where: { codigo: "resumo_semana", status: "ENVIADO", criadoEm: { gte: inicioDaSemana(agora) } }, select: { id: true } })) return;
-  const texto = await resumoDaSemana(agora);
   // Um aviso na fila tenta por até 6 horas; só depois disso cabe outro.
+  const seisHoras = new Date(agora.getTime() - 6 * 3_600_000);
+  if (await db.aviso.findFirst({ where: { codigo: "resumo_semana", OR: [{ status: "ENVIADO", criadoEm: { gte: inicioDaSemana(agora) } }, { criadoEm: { gte: seisHoras } }] }, select: { id: true } })) return;
+  const texto = await resumoDaSemana(agora);
   if (texto) await avisarSistema("resumo_semana", texto, 6 * 3_600_000);
 }

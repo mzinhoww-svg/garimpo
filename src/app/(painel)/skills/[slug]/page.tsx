@@ -4,11 +4,13 @@ import { apagarSkill, salvarSkillPainel } from "@/acoes/material";
 import { Confirmar, Enviar, Form } from "@/components/cliente";
 import { Cabecalho, Caixa, Campo } from "@/components/ui";
 import { db } from "@/lib/db";
+import { exigirUsuario } from "@/lib/sessao";
 import type { Referencia } from "@/lib/skills";
 
 export const metadata = { title: "Skill" };
 
 export default async function Skill({ params }: { params: Promise<{ slug: string }> }) {
+  await exigirUsuario();
   const { slug } = await params;
   const s = await db.skill.findUnique({ where: { slug } });
   if (!s) notFound();

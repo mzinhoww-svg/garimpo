@@ -7,6 +7,7 @@ import { Icone, type NomeIcone } from "@/components/icones";
 import { Testador } from "@/components/testador";
 import { Cabecalho, Campo } from "@/components/ui";
 import { db } from "@/lib/db";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Lista negra" };
 
@@ -18,6 +19,7 @@ const GRUPOS: { id: string; nome: string; dica: string; icone: NomeIcone }[] = [
 ];
 
 export default async function ListaNegra() {
+  await exigirUsuario();
   const itens = await db.itemListaNegra.findMany({ orderBy: [{ ativo: "desc" }, { criadoEm: "asc" }] });
   return (
     <>

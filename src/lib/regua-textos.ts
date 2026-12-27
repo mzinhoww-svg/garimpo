@@ -25,7 +25,13 @@ export async function textosDaRegua() {
   for (const t of todos) {
     const novo = t.ativa && TEXTOS_CORRIGIDOS[t.texto];
     // Só o que ninguém recebeu: resultado de texto antigo não passa para o novo.
-    if (novo && (await db.mensagemRegua.updateMany({ where: { id: t.id, texto: t.texto, toques: { none: {} } }, data: { texto: novo } })).count) t.texto = novo;
+    if (!novo) continue;
+    await db.$transaction(async (tx) => {
+      await trancarEnvio(tx);
+      if (!(await tx.mensagemRegua.updateMany({ where: { id: t.id, texto: t.texto, toques: { none: {} } }, data: { texto: novo } })).count) return;
+      await devolverRevisoes(t.id, tx);
+      t.texto = novo;
+    });
   }
   const faltam = Object.entries(TEXTOS).flatMap(([sequencia, passos]) => passos.flatMap((t, i) => VERSOES.map((versao) => ({ sequencia, passo: i + 1, versao, texto: t[versao] })))).filter((t) => !todos.some((a) => a.sequencia === t.sequencia && a.passo === t.passo && a.versao === t.versao));
   for (const t of faltam) await db.mensagemRegua.upsert({ where: { sequencia_passo_versao_edicao: { sequencia: t.sequencia, passo: t.passo, versao: t.versao, edicao: 1 } }, update: {}, create: t });

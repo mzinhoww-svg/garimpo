@@ -12,6 +12,7 @@ import { enviosDeHoje } from "@/lib/conversa";
 import { gastoDeHojeUsd, lerPrecos } from "@/lib/custos";
 import { db } from "@/lib/db";
 import { dentroDoHorario, inicioDoDia } from "@/lib/regras";
+import { exigirUsuario } from "@/lib/sessao";
 import { numeroLegivel } from "@/lib/telefone";
 import { lerTravas, type IdTrava } from "@/lib/travas";
 
@@ -57,6 +58,7 @@ function Fixa({ titulo, texto }: { titulo: string; texto: string }) {
 }
 
 export default async function PaginaTravas() {
+  await exigirUsuario();
   const [t, hoje, iaHoje, usd, precos, avisos, ultimoAviso, parados, totalParados] = await Promise.all([
     lerTravas(),
     enviosDeHoje(),

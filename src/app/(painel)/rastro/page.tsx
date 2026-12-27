@@ -5,10 +5,12 @@ import { FileiraFontes } from "@/components/fontes-rastro";
 import { configOferta } from "@/lib/config";
 import { db } from "@/lib/db";
 import { fontesLigadas, NOME_FONTE } from "@/lib/rastro";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Rastro" };
 
 export default async function Rastro() {
+  await exigirUsuario();
   const [fontes, achados, oferta] = await Promise.all([fontesLigadas(), db.achado.count(), configOferta()]);
   return (
     <>

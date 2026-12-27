@@ -7,6 +7,7 @@ import { LogoMarca } from "@/components/marcas";
 import { Cabecalho, quando } from "@/components/ui";
 import { enderecoPublico } from "@/lib/config";
 import { lerPrecos, resumoCustos, type Periodo } from "@/lib/custos";
+import { exigirUsuario } from "@/lib/sessao";
 
 export const metadata = { title: "Custos" };
 
@@ -34,6 +35,7 @@ function Numero({ rotulo, valor, apoio }: { rotulo: string; valor: string; apoio
 }
 
 export default async function Custos({ searchParams }: { searchParams: Promise<{ p?: string }> }) {
+  await exigirUsuario();
   const { p } = await searchParams;
   const periodo = (PERIODOS.some((x) => x.id === p) ? p : "30d") as Periodo;
   const [r, precos, base] = await Promise.all([resumoCustos(periodo), lerPrecos(), enderecoPublico()]);

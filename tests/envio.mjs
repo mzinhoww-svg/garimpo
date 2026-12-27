@@ -817,7 +817,7 @@ try {
     const novo = (id, x = {}) => { const o = { id, nome: id, categoria: "Vendas de teste", cidade: "Vendópolis", etapa: "CONTATADO", criadoEm: noBanco(9 * DIA), atualizadoEm: noBanco(0), ...x }; db.prepare(`insert into Negocio(${Object.keys(o)}) values(${Object.keys(o).map(() => "?")})`).run(...Object.values(o)); evento(id, "MENSAGEM_ENVIADA", "oi", 5); };
     for (const id of ["pv-mudo", "pv-robo", "pv-parou", "pv-gente", "pv-pagou"]) novo(id);
     novo("pv-teste", { whatsapp: DONO });
-    db.prepare("insert into Config(chave,valor,atualizadoEm) values('conversa',?,?) on conflict(chave) do update set valor=json_set(valor,'$.numerosTeste',json(?))").run(JSON.stringify({ numerosTeste: [DONO] }), noBanco(0), JSON.stringify([DONO]));
+    db.prepare("insert into Config(chave,valor,atualizadoEm) values('conversa',?,?) on conflict(chave) do update set valor=json_set(valor,'$.numerosTeste',json(?))").run(JSON.stringify({ numerosTeste: [DONO.slice(2)] }), noBanco(0), JSON.stringify([DONO.slice(2)]));
     evento("pv-robo", "RESPOSTA_RECEBIDA", "Digite 1", 4, { automatica: 1 });
     evento("pv-parou", "RESPOSTA_RECEBIDA", "pare", 4); evento("pv-parou", "NOTA", "Pediu para não receber mais mensagens. Conversa parada.", 3.99);
     evento("pv-gente", "RESPOSTA_RECEBIDA", "quero ver", 4);
@@ -829,6 +829,29 @@ try {
     for (const l of ["contatados", "link", "viram", "responderam", "proposta", "pagaram", "pararam", "desconto", "ligacoes"]) assert.equal((await api("GET", `${q}&lista=${l}`)).lista.length, c[l], l);
     for (const corte of ["ramo", "cidade", "semana", "faixa"]) assert.equal((await api("GET", `${q}&por=${corte}`)).por.grupos.reduce((s, g) => s + g.contas.contatados, 0), 5, corte);
     db.prepare("update Config set valor=json_set(valor,'$.numerosTeste',json(?)) where chave='conversa'").run("[]");
+  });
+  await prova("venda fechada à mão: acertar o valor não muda a data, e o Pix da mesma venda não dobra", async () => {
+    await api("POST", "/negocios/pv-gente/etapa", { etapa: "FECHADO", valorFechado: 100000 });
+    const ficha = () => db.prepare("select etapaEm, valorFechado from Negocio where id='pv-gente'").get();
+    const antes = ficha(); await dorme(20);
+    await api("POST", "/negocios/pv-gente/etapa", { etapa: "FECHADO", valorFechado: 110000 });
+    assert.deepEqual([ficha().etapaEm, ficha().valorFechado], [antes.etapaEm, 110000]);
+    assert.equal((await api("GET", "/vendas?p=semana&cidade=vendopolis")).recebidos.valor, 200000);
+    db.prepare("insert into Cobranca(id,token,titulo,valor,provedor,status,negocioId,criadoEm,expiraEm) values('pv2','pv2','Site',110000,'pix_manual','ABERTA','pv-gente',?,?)").run(noBanco(0), noBanco(-DIA));
+    await api("PATCH", "/cobrancas/pv2", { status: "PAGA" });
+    assert.equal(ficha().valorFechado, 110000);
+    assert.equal((await api("GET", "/vendas?p=semana&cidade=vendopolis")).recebidos.valor, 200000);
+  });
+  await prova("sem login, nenhuma página do painel entrega dados", async () => {
+    const segmentos = (await import("node:fs")).globSync("src/app/(painel)/**/page.tsx").map((f) => f.split("(painel)")[1].slice(1, -"/page.tsx".length).replace(/\\/g, "/"));
+    assert.ok(segmentos.length > 20);
+    // Como o navegador pede quando o layout já está aberto: só a página é executada, sem o login do layout.
+    const arvore = encodeURIComponent(JSON.stringify(["", { children: ["(painel)", { children: ["outra", {}] }] }]));
+    for (const s of segmentos) {
+      const caminho = s.replace("[id]", "pv-pagou").replace("[slug]", "abertura");
+      const r = await fetch(`http://localhost:${APP}/${caminho}?p=tudo&lista=contatados`, { headers: { rsc: "1", "next-router-state-tree": arvore } });
+      assert.match(await r.text(), /NEXT_REDIRECT;[^"]*\/(entrar|instalar)/, `/${s} abriu sem login`);
+    }
   });
   await prova("ligação atendida para a régua do negócio; a não atendida só conta", async () => {
     await api("POST", "/negocios/pv-mudo/ligacoes", { atendeu: false });
@@ -869,9 +892,13 @@ try {
     await api("GET", "/regua/textos");
     const antigo = "Quer que eu grave um áudio curto explicando como funcionaria na [negócio]?";
     const novo = ativoDe("SUMIU", 2, "B");
+    const n = await contatado();
     db.prepare("update MensagemRegua set texto=? where id=?").run(antigo, novo.id);
+    db.prepare("insert or replace into Regua(id,negocioId,estado,mensagemId,texto,atualizadoEm) values('rv',?,'APROVADA',?,?,?)").run(n.id, novo.id, antigo, noBanco(0));
     assert.equal((await lugar("SUMIU", 2, "B")).noAr.texto, novo.texto);
     assert.doesNotMatch(novo.texto, /áudio/);
+    assert.deepEqual({ ...db.prepare("select estado, texto from Regua where id='rv'").get() }, { estado: "ATIVA", texto: null }); // O texto antigo já aprovado não sai.
+    db.prepare("delete from Negocio where id=?").run(n.id);
   });
   await prova("resultado de cada versão: robô não conta, gente conta", async () => {
     await api("GET", "/regua/textos");

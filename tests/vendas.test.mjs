@@ -98,3 +98,23 @@ test("resumo cobre a semana passada e as quatro últimas", () => {
   const { semana, mes } = periodosDoResumo(d("2027-01-11T08:00"));
   assert.deepEqual([semana.nome, mes.nome], ["04/01 a 10/01", "14/12 a 10/01"]);
 });
+test("dinheiro recebido por fora soma ao Pix, e a mesma venda não conta duas vezes", () => {
+  const x = (valorFechado) => ficha({ etapa: "FECHADO", etapaEm: d("2027-01-06T10:00"), valorFechado, pagamentos: [{ valor: 20000, em: d("2027-01-13T10:00") }] });
+  assert.equal(x(120000).pago, 120000);
+  assert.deepEqual(x(120000).pagamentos.map((p) => p.valor), [20000, 100000]);
+  assert.equal(x(20000).pagamentos.length, 1);
+  assert.equal(x(null).pago, 20000);
+});
+test("quem ouviu o preço e só pediu para parar não respondeu nem recebeu proposta", () => {
+  const f = ficha({ ofertas: [{ degrau: 0 }], respostas: [d("2027-01-04T11:00")], paradas: [d("2027-01-04T11:01")] });
+  assert.deepEqual([f.respondeu, f.proposta, f.parou], [false, false, true]);
+});
+test("por sequência com filtro de versão, a linha bate com o clique", () => {
+  const fs = [ficha({ envios: [{ sequencia: "SEM_RESPOSTA", versao: "A" }, { sequencia: "PROPOSTA", versao: "B" }] })];
+  assert.deepEqual(abrirPor(fs, "sequencia", 1, { versao: "A" }).map((g) => g.chave), ["SEM_RESPOSTA"]);
+});
+test("datas impossíveis e cidade com a sigla do estado", () => {
+  for (const de of ["2027-02-31", "0001-01-01"]) assert.equal(periodoDe({ de, ate: "2027-12-01" }).de, null);
+  for (const c of ["Cuiabá-MT", "Cuiabá MT", "Cuiabá/MT"]) assert.equal(chaveCidade(c), "cuiaba", c);
+  assert.equal(contar([paga(180000)], 120000).descontoMedio, 0);
+});

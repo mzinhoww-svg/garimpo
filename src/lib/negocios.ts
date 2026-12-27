@@ -53,7 +53,7 @@ export async function registrarEvento(
 
 async function aplicar(c: Cliente, id: string, de: string, para: Etapa, autor: Autor, extra: Prisma.NegocioUpdateInput = {}, motivo?: Motivo | null) {
   const motivoDescarte = para === "DESCARTADO" ? (motivo ?? "outro") : null;
-  await c.negocio.update({ where: { id }, data: { etapa: para, etapaEm: new Date(), motivoDescarte, ...extra } });
+  await c.negocio.update({ where: { id }, data: { etapa: para, ...(de === para ? {} : { etapaEm: new Date() }), motivoDescarte, ...extra } });
   await registrarEvento(
     { negocioId: id, ...autor, tipo: "ETAPA_MUDOU", texto: `${NOME_ETAPA[de as Etapa] ?? de} → ${NOME_ETAPA[para]}${motivoDescarte ? ` (${NOME_MOTIVO[motivoDescarte as Motivo]})` : ""}` },
     c,

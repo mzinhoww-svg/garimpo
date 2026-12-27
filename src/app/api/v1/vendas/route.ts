@@ -16,7 +16,7 @@ export const GET = rota(async (req) => {
     filtros,
     contas: p.contas,
     recebidos: { vendas: p.recebidos.length, valor: p.valorRecebido },
-    por: { corte: por, grupos: abrirPor(p.fichas, por, precoCheio) },
+    por: { corte: por, grupos: abrirPor(p.fichas, por, precoCheio, filtros) },
     dolar,
     ...(ehLista(q.lista) ? { lista: listaDe(p, q.lista) } : {}),
   });
