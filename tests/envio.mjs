@@ -598,6 +598,19 @@ try {
     assert.equal((await enviar(await novo())).erro, "limite_novos");
     desligar();
   });
+  await prova("a API muda só o teto de contatos novos", async () => {
+    regua({ novosPct: 1, proximoToqueEm: new Date(Date.now() + DIA).toISOString() });
+    const guardado = () => JSON.parse(db.prepare("select valor from Config where chave='regua'").get().valor);
+    const antes = guardado();
+    for (const ruim of [{ novosPct: 101 }, { novosPct: -1 }, { novosPct: "100" }, {}, { novosPct: 100, ligada: false }, { revisar: 0 }]) assert.ok((await api("PATCH", "/regua", ruim)).erro, JSON.stringify(ruim));
+    assert.deepEqual(guardado(), antes);
+    assert.equal((await api("PATCH", "/regua", { novosPct: 100 })).regua.novosPct, 100);
+    const depois = guardado();
+    // O que faltava ganha o padrão; o que já estava gravado fica igual.
+    for (const k of Object.keys(antes)) assert.deepEqual(depois[k], k === "novosPct" ? 100 : antes[k], k);
+    assert.notEqual((await enviar(await novo())).erro, "limite_novos");
+    desligar();
+  });
   await prova("pedidos demais para parar: a régua se desliga e avisa", async () => {
     const n = await parado();
     const antes = avisos().length;
