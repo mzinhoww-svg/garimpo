@@ -11,6 +11,8 @@
  * o WhatsApp aceita (com e sem o nono dígito, via onWhatsApp). Conversa que chega por @lid tem o
  * telefone resolvido pelo remoteJidAlt ou pelo mapa LID→PN do Baileys.
  */
+import "./log-seguro.ts";
+
 import http from "node:http";
 import path from "node:path";
 import fs from "node:fs/promises";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, robosNaoReconhecidos } from "../src/lib/regras.ts";
+import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, respostaAutomatica, robosNaoReconhecidos } from "../src/lib/regras.ts";
 import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
@@ -108,4 +108,21 @@ test("respostas antigas: aviso, repetição e anexo do robô são remarcados; ge
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 1, "[vídeo]", { midia: "video" }), r("c", 900, FERIAS)]), ["b", "c"]);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 14, "Obrigada pelo contato."), r("c", 15, "Pode enviar por aqui."), r("d", 16, "[imagem]", { midia: "imagem" })]), []);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 60, "[vídeo]", { midia: "video" }), r("c", 70, RECESSO, { midia: "audio" })]), []);
+});
+
+test("robô que oferece opções não é gente, nem pede atendente", () => {
+  for (const t of ["Fiquei em dúvida sobre sua solicitação.\nVocê gostaria de *saber o horário* ou *ver o cardápio*?", "Desculpe, não consegui entender o que você deseja! 😕\nVocê gostaria de *dar a sua opinião* ou *falar com atendente*?"]) assert.equal(pareceAutomatica(t), true, t);
+  for (const t of ["Você gostaria de falar com um atendente?", "Vocês gostariam de falar com uma pessoa?"]) assert.equal(pedidoExplicito(t), null, t);
+  for (const t of ["Gostaria de falar com um atendente", "eu quero falar com uma pessoa", "posso falar com atendente?"]) assert.equal(pedidoExplicito(t), "humano", t);
+  for (const t of ["É *muito* caro ou dá pra parcelar?", "Desculpe, não consegui entender. O que é?", "Pode ser hoje ou *amanhã*?"]) assert.equal(pareceAutomatica(t), false, t);
+});
+
+test("resposta em segundos: robô enquanto só o robô falou, e só se for longa", () => {
+  const r = (texto, seg, x = {}) => respostaAutomatica({ texto, primeiraResposta: false, soRobo: true, nossaUltimaEm: new Date(0), recebidaEm: new Date(seg * 1000), ...x });
+  const LONGO = "Não achei essa opção por aqui. Me diga de outro jeito o que você procura.";
+  assert.equal(r(LONGO, 5), true);
+  assert.equal(r(LONGO, 16), false);
+  assert.equal(r("Oi, sou o dono", 5), false);
+  assert.equal(r(LONGO, 5, { soRobo: false }), false, "já falou com gente");
+  assert.equal(r("Oi", 5, { primeiraResposta: true }), true);
 });
