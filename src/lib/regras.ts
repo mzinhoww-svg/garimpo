@@ -56,19 +56,29 @@ export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean
 }
 
 /**
- * Respostas de robô que ficaram gravadas como de gente, antes de o aviso de recesso, a repetição e o
- * anexo do aviso serem reconhecidos. `rs`: tudo o que um contato escreveu, da mais antiga para a mais nova.
+ * Respostas de robô que ficaram gravadas como de gente, pelas mesmas regras de quando a mensagem chega.
+ * `falas`: a conversa com um contato, nossa e dele, da mais antiga para a mais nova.
  */
-export function robosNaoReconhecidos(rs: { id: string; texto: string; automatica: boolean; midia: string | null; em: Date }[]): string[] {
+export function robosNaoReconhecidos(falas: { id: string; nossa: boolean; texto: string; automatica: boolean; midia: string | null; em: Date }[]): string[] {
   const achados: string[] = [];
   const textos = new Set<string>();
-  let anterior: Date | null = null;
-  for (const r of rs) {
-    const anexo: boolean = !!anterior && /^\[[^\]]+\]$/.test(r.texto) && r.em.getTime() - anterior.getTime() < 10_000;
-    const robo: boolean = r.automatica || (r.midia !== "audio" && (pareceAutomatica(r.texto) || textos.has(r.texto) || anexo));
-    if (robo && !r.automatica) achados.push(r.id);
-    if (robo && r.texto.length >= 40) textos.add(r.texto);
-    anterior = robo ? r.em : null;
+  let nossaUltimaEm: Date | null = null;
+  let anterior = null as { robo: boolean; em: Date } | null;
+  let soRobo = true;
+  for (const f of falas) {
+    if (f.nossa) {
+      nossaUltimaEm = f.em;
+      continue;
+    }
+    const anexo: boolean = !!anterior?.robo && /^\[[^\]]+\]$/.test(f.texto) && f.em.getTime() - anterior.em.getTime() < 10_000;
+    const robo: boolean =
+      f.automatica ||
+      (f.midia !== "audio" &&
+        (pareceAutomatica(f.texto) || textos.has(f.texto) || anexo || (pedidoExplicito(f.texto) === null && respostaAutomatica({ texto: f.texto, primeiraResposta: !anterior, soRobo, recebidaEm: f.em, nossaUltimaEm }))));
+    if (robo && !f.automatica) achados.push(f.id);
+    if (robo && f.texto.length >= 40) textos.add(f.texto);
+    if (!robo) soRobo = false;
+    anterior = { robo, em: f.em };
   }
   return achados;
 }

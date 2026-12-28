@@ -103,11 +103,16 @@ test("prévia fora do painel: fotos dos modelos com endereço completo", () => {
 test("respostas antigas: aviso, repetição e anexo do robô são remarcados; gente, não", () => {
   const RECESSO = "Olá! O escritório estará em recesso de 17/12/2026 a 11/01/2027. Durante esse período, não entraremos em contato com nossos clientes. Fique atento a golpes. Retornaremos aos atendimentos em 12/01/2027.";
   const FERIAS = "Olá! A equipe estará em férias coletivas de 19/12 a 10/01, retornando às atividades no dia 11/01. Abraços!";
-  const r = (id, s, texto, x = {}) => ({ id, texto, automatica: false, midia: null, em: new Date(Date.UTC(2026, 11, 26, 18, 0, s)), ...x });
+  const r = (id, s, texto, x = {}) => ({ id, nossa: false, texto, automatica: false, midia: null, em: new Date(Date.UTC(2026, 11, 26, 18, 0, s)), ...x });
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, RECESSO)]), ["a"]);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 1, "[vídeo]", { midia: "video" }), r("c", 900, FERIAS)]), ["b", "c"]);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 14, "Obrigada pelo contato."), r("c", 15, "Pode enviar por aqui."), r("d", 16, "[imagem]", { midia: "imagem" })]), []);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 60, "[vídeo]", { midia: "video" }), r("c", 70, RECESSO, { midia: "audio" })]), []);
+  const nos = (s) => r("n", s, "Falar com atendente", { nossa: true });
+  const RECADO = "Entendido! Deixei sua mensagem com a equipe. Valeu por esperar!";
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, "Olá, bom dia", { automatica: true }), nos(100), r("b", 105, RECADO)]), ["b"], "só o robô falou, e em 5 s");
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), r("b", 16, "Obrigada pelo contato e pelo cuidado."), nos(100), r("c", 105, RECADO)]), [], "já havia gente na conversa");
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), nos(100), r("b", 105, "Não quero receber mensagens, por favor me tirem da lista")]), [], "pedido para parar é sempre de gente");
 });
 
 test("robô que oferece opções não é gente, nem pede atendente", () => {

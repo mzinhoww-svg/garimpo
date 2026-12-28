@@ -469,10 +469,10 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
 export async function corrigirRobosAntigos() {
   const chave = "robosAntigosCorrigidos:2";
   if (await db.config.findUnique({ where: { chave }, select: { chave: true } })) return;
-  const rs = await db.evento.findMany({ where: { tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "asc" }, select: { id: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
+  const rs = await db.evento.findMany({ where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "asc" }, select: { id: true, tipo: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
   const porNegocio = new Map<string, typeof rs>();
   for (const r of rs) porNegocio.set(r.negocioId, [...(porNegocio.get(r.negocioId) ?? []), r]);
-  const ids = [...porNegocio.values()].flatMap((x) => robosNaoReconhecidos(x.map((r) => ({ ...r, em: r.criadoEm }))));
+  const ids = [...porNegocio.values()].flatMap((x) => robosNaoReconhecidos(x.map((r) => ({ ...r, nossa: r.tipo === "MENSAGEM_ENVIADA", em: r.criadoEm }))));
   await db.$transaction([
     db.evento.updateMany({ where: { id: { in: ids } }, data: { automatica: true } }),
     db.config.upsert({ where: { chave }, update: {}, create: { chave, valor: JSON.stringify(ids) } }),
