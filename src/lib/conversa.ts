@@ -414,8 +414,9 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
     return "gravada";
   }
 
-  const [anteriores, nossa, antes, repetido] = await Promise.all([
+  const [anteriores, deGente, nossa, antes, repetido] = await Promise.all([
     db.evento.count({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" } }),
+    db.evento.count({ where: { negocioId: n.id, ...DE_GENTE } }),
     db.evento.findFirst({ where: { negocioId: n.id, tipo: "MENSAGEM_ENVIADA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true } }),
     db.evento.findFirst({ where: { negocioId: n.id, tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "desc" }, select: { criadoEm: true, automatica: true } }),
     // O mesmo aviso, palavra por palavra, continua automático, demore quanto demorar. Texto curto ("oi") não serve de prova.
@@ -425,7 +426,7 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   const anexoDoRobo = !!antes?.automatica && /^\[[^\]]+\]$/.test(m.texto) && quando.getTime() - antes.criadoEm.getTime() < 10_000;
   // Um "sair" digitado rápido continua sendo um pedido, não uma resposta de robô.
   const pedido = pareceAutomatica(texto) ? null : pedidoExplicito(texto);
-  const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
+  const automatica = !audio && !pedido && (anexoDoRobo || !!repetido || respostaAutomatica({ texto, primeiraResposta: anteriores === 0, soRobo: deGente === 0, recebidaEm: quando, nossaUltimaEm: nossa?.criadoEm ?? null }));
 
   // A data marcada com uma pessoa continua valendo ("ok", "até quinta"), a não ser que ela volte na véspera ou no dia com outro assunto.
   const mantemData = soConfirmou(texto) || (antes?.automatica === false && !!n.retomarEm && n.retomarEm.getTime() - quando.getTime() > 86_400_000);
@@ -464,14 +465,14 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
   return "gravada";
 }
 
-/** Uma vez só: remarca as respostas de robô gravadas como de gente antes de serem reconhecidas. */
+/** Uma vez a cada melhora do detector (mude o número): remarca as respostas de robô gravadas como de gente. */
 export async function corrigirRobosAntigos() {
-  const chave = "robosAntigosCorrigidos";
+  const chave = "robosAntigosCorrigidos:2";
   if (await db.config.findUnique({ where: { chave }, select: { chave: true } })) return;
-  const rs = await db.evento.findMany({ where: { tipo: "RESPOSTA_RECEBIDA" }, orderBy: { criadoEm: "asc" }, select: { id: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
+  const rs = await db.evento.findMany({ where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "asc" }, select: { id: true, tipo: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
   const porNegocio = new Map<string, typeof rs>();
   for (const r of rs) porNegocio.set(r.negocioId, [...(porNegocio.get(r.negocioId) ?? []), r]);
-  const ids = [...porNegocio.values()].flatMap((x) => robosNaoReconhecidos(x.map((r) => ({ ...r, em: r.criadoEm }))));
+  const ids = [...porNegocio.values()].flatMap((x) => robosNaoReconhecidos(x.map((r) => ({ ...r, nossa: r.tipo === "MENSAGEM_ENVIADA", em: r.criadoEm }))));
   await db.$transaction([
     db.evento.updateMany({ where: { id: { in: ids } }, data: { automatica: true } }),
     db.config.upsert({ where: { chave }, update: {}, create: { chave, valor: JSON.stringify(ids) } }),

@@ -216,8 +216,8 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: TEXTO_PARAR });
       return { feito: "ignorado", mensagem: TEXTO_PARAR };
     }
-    if (o.robo && !combinada && (d.acao === "cobrar" || d.acao === "encerrar")) return { feito: "aguardar", mensagem: "Com robô não se fecha nem se encerra." };
-    if (o.robo && !combinada && d.acao === "humano") return { feito: "aguardar", mensagem: d.nota ?? "O robô avisou que alguém vai atender." };
+    if (o.robo && !combinada && (d.acao === "cobrar" || d.acao === "encerrar")) return esperar(negocioId, "com robô não se fecha nem se encerra.");
+    if (o.robo && !combinada && d.acao === "humano") return esperar(negocioId, d.nota ?? "o robô avisou que alguém vai atender.");
     if (d.acao === "retomar") {
       const comRobo = !!o.robo && !combinada;
       if (o.forcarRascunho) return d.mensagem?.trim() ? { feito: "rascunho", mensagem: "Sugestão pronta.", texto: d.mensagem.trim() } : { feito: "aguardar", mensagem: "A IA acha melhor voltar a falar em outra data." };
@@ -250,7 +250,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     if (d.acao === "encerrar" && !d.mensagem?.trim()) return o.forcarRascunho ? { feito: "aguardar", mensagem: "A pessoa não quer. Vale descartar." } : encerrar(negocioId, n, d);
     if (d.acao === "aguardar" || !d.mensagem?.trim()) {
       if (o.forcarRascunho) return { feito: "aguardar", mensagem: d.nota ?? "A IA acha melhor esperar o lead." };
-      return { feito: "aguardar", mensagem: d.nota ?? "IA decidiu esperar." };
+      return esperar(negocioId, d.nota ?? "nada para responder agora.");
     }
     let texto = d.mensagem.trim().slice(0, 1500);
     const lista = await checarTexto(texto);
@@ -329,6 +329,12 @@ async function encerrar(negocioId: string, n: { whatsapp: string | null; whatsap
     await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: "O número é de outra pessoa. Não recebe mais mensagens." });
   }
   return { feito: "aguardar", mensagem: "Conversa encerrada." };
+}
+
+/** Não respondeu de propósito: fica anotado na ficha, sem avisar ninguém. */
+async function esperar(negocioId: string, motivo: string): Promise<ResultadoIa> {
+  await registrarEvento({ negocioId, agente: "IA", agenteNome: "IA", tipo: "NOTA", texto: `A IA preferiu esperar: ${motivo}` });
+  return { feito: "aguardar", mensagem: motivo };
 }
 
 /** Tenta de novo daqui a pouco. Na retomada a reserva já é essa nova hora; uma data já marcada não muda. */

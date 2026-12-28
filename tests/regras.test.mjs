@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, robosNaoReconhecidos } from "../src/lib/regras.ts";
+import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, respostaAutomatica, robosNaoReconhecidos } from "../src/lib/regras.ts";
 import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
@@ -103,9 +103,31 @@ test("prévia fora do painel: fotos dos modelos com endereço completo", () => {
 test("respostas antigas: aviso, repetição e anexo do robô são remarcados; gente, não", () => {
   const RECESSO = "Olá! O escritório estará em recesso de 17/12/2026 a 11/01/2027. Durante esse período, não entraremos em contato com nossos clientes. Fique atento a golpes. Retornaremos aos atendimentos em 12/01/2027.";
   const FERIAS = "Olá! A equipe estará em férias coletivas de 19/12 a 10/01, retornando às atividades no dia 11/01. Abraços!";
-  const r = (id, s, texto, x = {}) => ({ id, texto, automatica: false, midia: null, em: new Date(Date.UTC(2026, 11, 26, 18, 0, s)), ...x });
+  const r = (id, s, texto, x = {}) => ({ id, nossa: false, texto, automatica: false, midia: null, em: new Date(Date.UTC(2026, 11, 26, 18, 0, s)), ...x });
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, RECESSO)]), ["a"]);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 1, "[vídeo]", { midia: "video" }), r("c", 900, FERIAS)]), ["b", "c"]);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 14, "Obrigada pelo contato."), r("c", 15, "Pode enviar por aqui."), r("d", 16, "[imagem]", { midia: "imagem" })]), []);
   assert.deepEqual(robosNaoReconhecidos([r("a", 0, FERIAS, { automatica: true }), r("b", 60, "[vídeo]", { midia: "video" }), r("c", 70, RECESSO, { midia: "audio" })]), []);
+  const nos = (s) => r("n", s, "Falar com atendente", { nossa: true });
+  const RECADO = "Entendido! Deixei sua mensagem com a equipe. Valeu por esperar!";
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, "Olá, bom dia", { automatica: true }), nos(100), r("b", 105, RECADO)]), ["b"], "só o robô falou, e em 5 s");
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), r("b", 16, "Obrigada pelo contato e pelo cuidado."), nos(100), r("c", 105, RECADO)]), [], "já havia gente na conversa");
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), nos(100), r("b", 105, "Não quero receber mensagens, por favor me tirem da lista")]), [], "pedido para parar é sempre de gente");
+});
+
+test("robô que oferece opções não é gente, nem pede atendente", () => {
+  for (const t of ["Fiquei em dúvida sobre sua solicitação.\nVocê gostaria de *saber o horário* ou *ver o cardápio*?", "Desculpe, não consegui entender o que você deseja! 😕\nVocê gostaria de *dar a sua opinião* ou *falar com atendente*?"]) assert.equal(pareceAutomatica(t), true, t);
+  for (const t of ["Você gostaria de falar com um atendente?", "Vocês gostariam de falar com uma pessoa?"]) assert.equal(pedidoExplicito(t), null, t);
+  for (const t of ["Gostaria de falar com um atendente", "eu quero falar com uma pessoa", "posso falar com atendente?"]) assert.equal(pedidoExplicito(t), "humano", t);
+  for (const t of ["É *muito* caro ou dá pra parcelar?", "Desculpe, não consegui entender. O que é?", "Pode ser hoje ou *amanhã*?"]) assert.equal(pareceAutomatica(t), false, t);
+});
+
+test("resposta em segundos: robô enquanto só o robô falou, e só se for longa", () => {
+  const r = (texto, seg, x = {}) => respostaAutomatica({ texto, primeiraResposta: false, soRobo: true, nossaUltimaEm: new Date(0), recebidaEm: new Date(seg * 1000), ...x });
+  const LONGO = "Não achei essa opção por aqui. Me diga de outro jeito o que você procura.";
+  assert.equal(r(LONGO, 5), true);
+  assert.equal(r(LONGO, 16), false);
+  assert.equal(r("Oi, sou o dono", 5), false);
+  assert.equal(r(LONGO, 5, { soRobo: false }), false, "já falou com gente");
+  assert.equal(r("Oi", 5, { primeiraResposta: true }), true);
 });

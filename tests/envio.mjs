@@ -344,6 +344,19 @@ try {
     assert.equal(para(n).length, 2);
     assert.equal((await ficha(n)).etapa, "CONTATADO");
   });
+  await prova("menu com opções em negrito: não é gente, não para a conversa nem chama o dono; esperar fica anotado", async () => {
+    resposta = { acao: "aguardar", nota: "só o robô falou" };
+    const n = await contatado();
+    const antes = avisos().length;
+    await chega(n.whatsapp, "Olá, bom dia");
+    await chega(n.whatsapp, "Fiquei em dúvida sobre sua solicitação.\nVocê gostaria de *saber o horário* ou *ver o cardápio*?");
+    const notas = () => db.prepare("select texto from Evento where negocioId=? and tipo='NOTA'").all(n.id).map((x) => x.texto);
+    assert.ok(await ate(() => notas().some((t) => /preferiu esperar: só o robô falou/.test(t))), "não anotou a espera");
+    await chega(n.whatsapp, "Desculpe, não consegui entender o que você deseja!\nVocê gostaria de *dar a sua opinião* ou *falar com atendente*?");
+    await dorme(4500);
+    const f = await ficha(n);
+    assert.deepEqual([f.etapa, f.conversaPausada, avisos().length], ["CONTATADO", false, antes]);
+  });
   await prova("recesso: deixa recado, marca a volta e retoma no dia, mesmo se o aviso se repetiu", async () => {
     resposta = { acao: "retomar", em: daqui(12), mensagem: "Combinado, volto a falar depois do recesso." };
     const n = await contatado();
@@ -851,7 +864,7 @@ try {
     const automaticas = (id) => db.prepare("select automatica a from Evento where id=?").get(id).a;
     const antes = saidas();
     assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).contas.responderam, 3, "antes da correção");
-    db.prepare("delete from Config where chave='robosAntigosCorrigidos'").run();
+    db.prepare("delete from Config where chave='robosAntigosCorrigidos:2'").run();
     app.kill("SIGKILL"); await dorme(500); await subir();
     assert.ok(await ate(() => automaticas("pv-antigo") === 1), "não remarcou");
     await dorme(1500);
@@ -868,11 +881,11 @@ try {
     const antes = ficha(); await dorme(20);
     await api("POST", "/negocios/pv-gente/etapa", { etapa: "FECHADO", valorFechado: 110000 });
     assert.deepEqual([ficha().etapaEm, ficha().valorFechado], [antes.etapaEm, 110000]);
-    assert.equal((await api("GET", "/vendas?p=semana&cidade=vendopolis")).recebidos.valor, 200000);
+    assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).recebidos.valor, 200000);
     db.prepare("insert into Cobranca(id,token,titulo,valor,provedor,status,negocioId,criadoEm,expiraEm) values('pv2','pv2','Site',110000,'pix_manual','ABERTA','pv-gente',?,?)").run(noBanco(0), noBanco(-DIA));
     await api("PATCH", "/cobrancas/pv2", { status: "PAGA" });
     assert.equal(ficha().valorFechado, 110000);
-    assert.equal((await api("GET", "/vendas?p=semana&cidade=vendopolis")).recebidos.valor, 200000);
+    assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).recebidos.valor, 200000);
   });
   await prova("sem login, nenhuma página do painel entrega dados", async () => {
     const segmentos = (await import("node:fs")).globSync("src/app/(painel)/**/page.tsx").map((f) => f.split("(painel)")[1].slice(1, -"/page.tsx".length).replace(/\\/g, "/"));

@@ -32,37 +32,53 @@ export function pareceAutomatica(corpo: string): boolean {
     /\b(?:seg(?:unda)?(?:\s*(?:a|ate|-)\s*sex(?:ta)?)?|sab(?:ado)?|dom(?:ingo)?)\b[^\n]{0,45}\b\d{1,2}(?::\d{2})?\s*(?:h|:|-|as)\s*\d{0,2}/.test(t) &&
     /(?:\n|;|\|).{0,20}\b(?:sab(?:ado)?|dom(?:ingo)?|seg(?:unda)?)\b/.test(t);
   const menu = /(?:^|\n)\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,}(?:\n\s*(?:opcao\s*)?[1-9][.)\-:]?\s+.{2,})+/i.test(t);
+  // Robô de atendimento: "Você gostaria de *ver o cardápio* ou *falar com atendente*?"
+  const opcoes = /\*[^*\n]{3,60}\*,?\s+ou\s+\*[^*\n]{3,60}\*/.test(t);
   return (
     /\b(mensagem automatica|resposta automatica|atendimento (automatico|virtual)|assistente virtual|seja (muito )?bem-vind[oa]|bem-vind[oa] (ao|a|a nossa|em)|como (posso|podemos) ajudar|agradece (o )?seu contato|obrigad[oa] por (entrar em contato|sua mensagem)|recebemos (sua|a sua) mensagem|sua mensagem (foi )?recebida|responderemos (em breve|assim que possivel)|retornaremos (em breve|assim que possivel)|logo (responderemos|retornaremos)|aguarde (um momento|nosso atendimento)|horario de (atendimento|funcionamento)|fora do horario|digite|escolha uma opcao|menu de opcoes|em breve (um|nosso) atendente|link para agendar|baixe? o app)\b/.test(t) ||
     avisoDeRecesso(t.replace(/\s+/g, " ")) ||
     linkAgenda ||
     horario ||
-    menu
+    menu ||
+    opcoes
   );
 }
 
-/** Automática pelo texto, ou pela pressa: a 1ª resposta em menos de 10 s não foi digitada. */
-export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean; recebidaEm: Date; nossaUltimaEm: Date | null }): boolean {
+/**
+ * Automática pelo texto, ou pela pressa: em menos de 10 s não foi digitada. Vale para a 1ª resposta e,
+ * enquanto só o robô falou (`soRobo`), para as longas: uma pessoa que chega manda um "oi" nesse tempo.
+ */
+export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean; soRobo: boolean; recebidaEm: Date; nossaUltimaEm: Date | null }): boolean {
   if (pareceAutomatica(e.texto)) return true;
-  if (!e.primeiraResposta || !e.nossaUltimaEm) return false;
+  if (!(e.primeiraResposta || (e.soRobo && e.texto.length >= 40)) || !e.nossaUltimaEm) return false;
   const ms = e.recebidaEm.getTime() - e.nossaUltimaEm.getTime();
   return ms >= 0 && ms < 10_000;
 }
 
 /**
- * Respostas de robô que ficaram gravadas como de gente, antes de o aviso de recesso, a repetição e o
- * anexo do aviso serem reconhecidos. `rs`: tudo o que um contato escreveu, da mais antiga para a mais nova.
+ * Respostas de robô que ficaram gravadas como de gente, pelas mesmas regras de quando a mensagem chega.
+ * `falas`: a conversa com um contato, nossa e dele, da mais antiga para a mais nova.
  */
-export function robosNaoReconhecidos(rs: { id: string; texto: string; automatica: boolean; midia: string | null; em: Date }[]): string[] {
+export function robosNaoReconhecidos(falas: { id: string; nossa: boolean; texto: string; automatica: boolean; midia: string | null; em: Date }[]): string[] {
   const achados: string[] = [];
   const textos = new Set<string>();
-  let anterior: Date | null = null;
-  for (const r of rs) {
-    const anexo: boolean = !!anterior && /^\[[^\]]+\]$/.test(r.texto) && r.em.getTime() - anterior.getTime() < 10_000;
-    const robo: boolean = r.automatica || (r.midia !== "audio" && (pareceAutomatica(r.texto) || textos.has(r.texto) || anexo));
-    if (robo && !r.automatica) achados.push(r.id);
-    if (robo && r.texto.length >= 40) textos.add(r.texto);
-    anterior = robo ? r.em : null;
+  let nossaUltimaEm: Date | null = null;
+  let anterior = null as { robo: boolean; em: Date } | null;
+  let soRobo = true;
+  for (const f of falas) {
+    if (f.nossa) {
+      nossaUltimaEm = f.em;
+      continue;
+    }
+    const anexo: boolean = !!anterior?.robo && /^\[[^\]]+\]$/.test(f.texto) && f.em.getTime() - anterior.em.getTime() < 10_000;
+    const robo: boolean =
+      f.automatica ||
+      (f.midia !== "audio" &&
+        (pareceAutomatica(f.texto) || textos.has(f.texto) || anexo || (pedidoExplicito(f.texto) === null && respostaAutomatica({ texto: f.texto, primeiraResposta: !anterior, soRobo, recebidaEm: f.em, nossaUltimaEm }))));
+    if (robo && !f.automatica) achados.push(f.id);
+    if (robo && f.texto.length >= 40) textos.add(f.texto);
+    if (!robo) soRobo = false;
+    anterior = { robo, em: f.em };
   }
   return achados;
 }
@@ -144,7 +160,8 @@ const CONTINUA = /\?|\b(?:mas|porem|so que)\b.{0,60}\b(?:manda|mande|mandar|envi
  */
 export function pedidoExplicito(corpo: string): "humano" | "parar" | "duvida" | null {
   const t = normalizar(corpo).replace(/\s+/g, " ").trim();
-  if (/\b(quero|preciso|posso|gostaria de)\b.{0,35}\b(falar|conversar)\b.{0,25}\b(humano|pessoa|atendente)\b|\b(atendimento humano|falar com humano)\b/.test(t)) return "humano";
+  // "Você gostaria de falar com um atendente?" é o robô oferecendo, não a pessoa pedindo.
+  if (/(?<!\b(?:voces?|vc) )\b(quero|preciso|posso|gostaria de)\b.{0,35}\b(falar|conversar)\b.{0,25}\b(humano|pessoa|atendente)\b|\b(atendimento humano|falar com humano)\b/.test(t)) return "humano";
   const limpo = t.replace(/[^\p{L}\p{N}\s,]+/gu, " ").replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "");
   if (SO_PARAR.test(limpo)) return "parar";
   if (PARAR.some((r) => r.test(t))) return CONTINUA.test(t) ? "duvida" : "parar";
