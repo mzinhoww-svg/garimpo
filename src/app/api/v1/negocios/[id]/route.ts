@@ -4,7 +4,7 @@ import { corpo, ErroApi, ok, rota } from "@/lib/api";
 import { enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { precoDoNegocio } from "@/lib/precos";
-import { diaDeRetomar, RETOMAR_ATE_DIAS } from "@/lib/regras";
+import { diaDeRetomar, fusoDe, RETOMAR_ATE_DIAS } from "@/lib/regras";
 import { normalizarNumero } from "@/lib/telefone";
 
 export const dynamic = "force-dynamic";
@@ -31,8 +31,9 @@ export const PATCH = rota<{ id: string }>(async (req, _, { id }) => {
   const d = await corpo(req, z.object({ nome: z.string().trim().min(2).max(200).optional(), whatsapp: opt, cidade: opt, categoria: opt, endereco: opt, site: opt, instagram: opt, observacoes: z.string().max(4000).nullish(), conversaPausada: z.boolean().optional(), retomarEm: z.string().nullish() }));
   const dados: Record<string, unknown> = { ...d };
   if (d.retomarEm) {
-    const em = diaDeRetomar(d.retomarEm);
-    if (!em) throw new ErroApi(400, "data_invalida", `Mande retomarEm como AAAA-MM-DD (de amanhã até ${RETOMAR_ATE_DIAS} dias) ou AAAA-MM-DDTHH:MM, entre 7h e 21h.`);
+    const atual = await db.negocio.findUnique({ where: { id }, select: { whatsapp: true, cidade: true } });
+    const em = diaDeRetomar(d.retomarEm, new Date(), fusoDe(atual));
+    if (!em) throw new ErroApi(400, "data_invalida", `Mande retomarEm como AAAA-MM-DD (de amanhã até ${RETOMAR_ATE_DIAS} dias) ou AAAA-MM-DDTHH:MM, entre 7h e 21h, na hora do cliente.`);
     dados.retomarEm = em;
   }
   if (d.whatsapp !== undefined) {

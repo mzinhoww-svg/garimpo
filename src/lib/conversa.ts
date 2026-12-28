@@ -10,7 +10,7 @@ import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 import { salvarMidia } from "@/lib/midia";
 import { anotarPrecoSeu, precoDoNegocio, registrarOferta, textoDaOferta, type Origem } from "@/lib/precos";
 import { comPrazo, lerPreco, reais, validadeDe, type LeituraPreco, type SituacaoPreco } from "@/lib/precos-regras";
-import { dentroDoHorario, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica, robosNaoReconhecidos } from "@/lib/regras";
+import { dentroDoHorario, fusoDe, inicioDoDia, pareceAutomatica, pedidoExplicito, respostaAutomatica, robosNaoReconhecidos } from "@/lib/regras";
 import { soConfirmou } from "@/lib/regua-regras";
 import { temSiteProprio } from "@/lib/site";
 import { mesmoNumero, variantes } from "@/lib/telefone";
@@ -72,7 +72,7 @@ const RESERVA_VENCE_MS = 3 * 60_000;
 const carregar = (id: string, c: Cliente = db) =>
   c.negocio.findUnique({
     where: { id },
-    select: { id: true, site: true, whatsapp: true, whatsappJid: true, semWhatsapp: true, conversaPausada: true, etapa: true, _count: { select: { eventos: { where: { tipo: "MENSAGEM_ENVIADA" } } } } },
+    select: { id: true, site: true, cidade: true, whatsapp: true, whatsappJid: true, semWhatsapp: true, conversaPausada: true, etapa: true, _count: { select: { eventos: { where: { tipo: "MENSAGEM_ENVIADA" } } } } },
   });
 type Alvo = NonNullable<Awaited<ReturnType<typeof carregar>>>;
 
@@ -97,7 +97,7 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
   if (cfg.somenteTeste && !mesmoNumero(n.whatsapp, cfg.numerosTeste)) return new EnvioBloqueado("modo_teste", "Modo teste ligado: só envia para os números de teste.");
   const livre = manual || (!retomada && (await esperaResposta(n.id, c)));
   if (primeira && !livre && temSiteProprio(n.site)) return new EnvioBloqueado("tem_site", `Este negócio já tem site (${n.site}). Se mesmo assim quiser falar com ele, envie pelo painel.`);
-  if (!livre && !dentroDoHorario(t.horario)) return new EnvioBloqueado("fora_do_horario", `Fora do horário de envio (${t.horario.inicio} às ${t.horario.fim}, sem feriados). Mude em Travas.`);
+  if (!livre && !dentroDoHorario(t.horario, new Date(), fusoDe(n))) return new EnvioBloqueado("fora_do_horario", `Fora do horário de envio (${t.horario.inicio} às ${t.horario.fim} na hora do cliente, sem feriados). Mude em Travas.`);
   if (primeira) {
     const aberto = await c.envio.findFirst({ where: { negocioId: n.id, status: { in: ["PENDENTE", "INCERTO"] } }, orderBy: { criadoEm: "desc" } });
     if (aberto?.status === "PENDENTE" && Date.now() - aberto.criadoEm.getTime() < RESERVA_VENCE_MS) return new EnvioBloqueado("envio_em_andamento", "Já há uma mensagem saindo para este negócio.");
@@ -235,7 +235,7 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     if (opcoes.degrau !== undefined && lido.oferta?.degrau !== opcoes.degrau) throw new EnvioBloqueado("preco", "O texto deste passo precisa dizer o valor do desconto.");
     const daEscada = !lido.erro && lido.oferta && (!manual || opcoes.porIa || texto.includes("[data e hora]")) ? lido.oferta : null;
     const validaAte = daEscada ? validadeDe(daEscada.horas) : null;
-    texto = comPrazo(texto, validaAte ?? (daEscada ? null : lido.situacao.vigente.validaAte), !!daEscada?.degrau);
+    texto = comPrazo(texto, validaAte ?? (daEscada ? null : lido.situacao.vigente.validaAte), !!daEscada?.degrau, lido.situacao.fuso);
     if (!manual || daEscada) preco = { texto, degrau: opcoes.degrau, validaAte, esperado: daEscada?.degrau ?? null, origem: autor.agente === "REGUA" ? "REGUA" : opcoes.porIa ? "IA" : manual ? "VOCE" : "AGENTE" };
   }
   if (texto.includes("[data e hora]")) throw new EnvioBloqueado("preco", "O texto cita um prazo, mas não há oferta com prazo neste negócio.");
@@ -314,7 +314,11 @@ export async function enviarMensagem(negocioId: string, texto: string, autor: Au
     );
     await tx.negocio.updateMany({ where: { id: n.id, contatadoEm: null }, data: { contatadoEm: new Date() } });
     // Uma pessoa ou um agente assumiu a conversa: a volta marcada pela IA não vale mais.
-    if (!opcoes.porIa) await tx.negocio.update({ where: { id: n.id }, data: { retomarEm: null } });
+    // Passar pelo robô não é assumir: a volta marcada para o fim do recesso (não a de daqui a pouco) continua.
+    if (!opcoes.porIa) {
+      const gente = manual || (await tx.evento.count({ where: { negocioId: n.id, ...DE_GENTE } })) > 0;
+      await tx.negocio.updateMany({ where: { id: n.id, ...(gente ? {} : { retomarEm: { lt: new Date(Date.now() + 86_400_000) } }) }, data: { retomarEm: null } });
+    }
     await avancarEtapa(n.id, "CONTATADO", autor, tx);
     if (vaga.oferta) {
       await tx.oferta.updateMany({ where: { id: vaga.oferta.id }, data: { eventoId: e.id, criadoEm: em } });

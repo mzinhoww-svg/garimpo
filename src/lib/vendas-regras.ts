@@ -3,7 +3,7 @@
  * pagamento. Cada um conta uma vez por etapa, na semana do primeiro contato: uma venda
  * de janeiro aparece no grupo que a gerou.
  */
-import { FUSO, inicioDoDia, normalizar } from "./regras.ts";
+import { FUSO, fusoDe, inicioDoDia, normalizar } from "./regras.ts";
 import { horaLocal, ramoDe, RAMOS, SEQUENCIAS, type Ramo, type Sequencia } from "./regua-regras.ts";
 
 const DIA = 86_400_000;
@@ -17,6 +17,7 @@ export type FatosVenda = {
   nome: string;
   categoria: string | null;
   cidade: string | null;
+  whatsapp?: string | null;
   etapa: string;
   etapaEm: Date | null;
   valorFechado: number | null;
@@ -97,7 +98,7 @@ export function fichaDe(f: FatosVenda): Ficha | null {
     ramo: ramoDe(f.categoria, f.nome),
     cidade: f.cidade?.trim() ?? "",
     contato,
-    hora: horaLocal(contato),
+    hora: horaLocal(contato, fusoDe(f)),
     envios: f.envios,
     link: viu || f.previas.some((p) => p.enviada || f.nossas.some((n) => n.texto.includes(p.slug) || (!!p.linkPublico && n.texto.includes(p.linkPublico)))),
     viu,
@@ -139,7 +140,7 @@ export function periodoDe(p: { p?: string; de?: string; ate?: string }, agora = 
   return { id, de: semanas === null ? null : new Date(inicioDaSemana(agora).getTime() - semanas * 7 * DIA), ate: amanha, nome: PERIODOS[id] };
 }
 
-/** Faixas da hora do primeiro contato, em Cuiabá. */
+/** Faixas da hora do primeiro contato, no relógio do cliente. */
 export const FAIXAS: Record<string, { nome: string; de: number; ate: number }> = {
   manha: { nome: "Até 11h", de: 0, ate: 11 },
   almoco: { nome: "11h às 14h", de: 11, ate: 14 },
