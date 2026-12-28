@@ -197,6 +197,13 @@ try {
     assert.equal((await enviar(n)).status, 200);
     await api("PUT", "/travas", { id: "horario", ligado: false });
   });
+  await prova("o horário é o do cliente: aberto em São Paulo e fechado em Cuiabá na mesma hora", async () => {
+    const hm = (min) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(Date.now() + min * 60_000));
+    await api("PUT", "/travas", { id: "horario", ligado: true, inicio: hm(-20), fim: hm(20), dias: [0, 1, 2, 3, 4, 5, 6] });
+    assert.equal((await enviar(await novo(`5565999${String(10000 + ++seq)}0`))).erro, "fora_do_horario");
+    assert.equal((await enviar(await novo())).status, 200);
+    await api("PUT", "/travas", { id: "horario", ligado: false });
+  });
   await prova("quem já tem site próprio não recebe a abertura; Instagram não é site", async () => {
     const cria = async (site) => ({ id: (await api("POST", "/negocios", { nome: `Loja ${++seq}`, whatsapp: numero(), site })).negocio.id });
     assert.equal((await enviar(await cria("https://www.lojadois.com.br"))).erro, "tem_site");
@@ -321,6 +328,7 @@ try {
     await chega(n.whatsapp, MENU);
     assert.ok(await ate(() => para(n).includes("2")), "não respondeu o menu");
     assert.match(pedidosIa.at(-1), /ATENDIMENTO AUTOMÁTICO/);
+    assert.match(pedidosIa.at(-1), /na cidade do cliente/);
     assert.equal((await ficha(n)).etapa, "CONTATADO", "robô não é resposta de gente");
     await chega(n.whatsapp, MENU);
     await dorme(5000);
@@ -374,6 +382,20 @@ try {
     await dorme(2500);
     assert.equal(para(n).length, 3, "retomou mais de uma vez");
     assert.equal((await ficha(n)).retomarEm, null);
+  });
+  await prova("agente passa pelo robô com a volta do recesso marcada: a data fica; se uma pessoa já falou, sai", async () => {
+    resposta = { acao: "aguardar" };
+    const [robo, gente] = [await contatado(), await contatado()];
+    for (const n of [robo, gente]) await chega(n.whatsapp, RECESSO);
+    await dorme(4500);
+    db.prepare("update Evento set criadoEm=? where negocioId=? and tipo='MENSAGEM_ENVIADA'").run(noBanco(60_000), gente.id);
+    await chega(gente.whatsapp, "oi, já voltei, pode mandar");
+    for (const n of [robo, gente]) {
+      await api("PATCH", `/negocios/${n.id}`, { retomarEm: daqui(12) });
+      assert.equal((await api("POST", "/conversas/enviar", { negocioId: n.id, texto: "Falar com atendente" })).status, 200);
+    }
+    assert.ok((await ficha(robo)).retomarEm, "perdeu a volta");
+    assert.equal((await ficha(gente)).retomarEm, null);
   });
   await prova("conversa que outro assumiu: aviso repetido é automático, sem resposta da IA nem volta marcada", async () => {
     resposta = { acao: "retomar", em: daqui(12), mensagem: "Volto depois." };
@@ -729,8 +751,9 @@ try {
   await prova("Pix: sem o seu Não caiu nada sai; com ele, uma ajuda; venceu, avisa e fica com você", async () => {
     const n = await comProposta();
     await conversa(n, "fechado", { acao: "cobrar", mensagem: "Segue o link." });
-    envelhecer(n, 1.5);
-    db.prepare("update Cobranca set criadoEm=?, perguntas=9 where negocioId=?").run(noBanco(1.5 * DIA), n.id);
+    // Dois dias inteiros: a ajuda foi ontem e o lembrete é amanhã, a qualquer hora em que o teste rode.
+    envelhecer(n, 2);
+    db.prepare("update Cobranca set criadoEm=?, perguntas=9 where negocioId=?").run(noBanco(2 * DIA), n.id);
     const antes = para(n).length;
     regua();
     await dorme(3000);

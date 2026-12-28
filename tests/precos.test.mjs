@@ -82,6 +82,12 @@ test("prazo: preenche a lacuna, acrescenta quando falta, não repete", () => {
   assert.equal(comPrazo("Faço por R$ 1.000.", ate, true), "Faço por R$ 1.000. Esse valor vale até 30/12 às 15h.");
   assert.equal(comPrazo("R$ 1.000 até 30/12 às 15h", ate, true), "R$ 1.000 até 30/12 às 15h");
   assert.equal(comPrazo("Oi", ate, false), "Oi");
+  // O prazo sai na hora do cliente, e a de outro fuso não passa.
+  const SP = "America/Sao_Paulo";
+  assert.equal(comPrazo("R$ 1.000 até [data e hora].", ate, true, SP), "R$ 1.000 até 30/12 às 16h.");
+  const s = { ...sit([]), fuso: SP };
+  assert.equal(lerPreco("R$ 1.200 até 30/12 às 16h", C, s, undefined, [ate]).problema, null);
+  assert.ok(lerPreco("R$ 1.200 até 30/12 às 15h", C, s, undefined, [ate]).problema);
 });
 test("o que a IA lê do preço", () => {
   assert.match(precoParaIa(C, sit([]), true), /Ainda não dissemos o preço/);

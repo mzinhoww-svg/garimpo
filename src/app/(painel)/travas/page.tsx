@@ -111,8 +111,8 @@ export default async function PaginaTravas() {
           ligado={t.horario.ligado}
           icone="relogio"
           titulo="Horário de envio"
-          texto="Fora deste horário, e em feriado nacional, não sai contato novo nem retomada. Quem escreve continua recebendo resposta. Horário de Cuiabá."
-          agora={t.horario.ligado ? `${noHorario ? "Agora: dentro do horário." : "Agora: fora do horário."} ${t.horario.inicio} às ${t.horario.fim}, ${t.horario.dias.map((d) => DIAS[d]).join(", ")}.` : "Desligado: envia a qualquer hora."}
+          texto="Fora deste horário, e em feriado nacional, não sai contato novo nem retomada. Quem escreve continua recebendo resposta. Vale a hora de cada cliente, pela cidade ou pelo DDD."
+          agora={t.horario.ligado ? `${noHorario ? "Agora, em Cuiabá: dentro do horário." : "Agora, em Cuiabá: fora do horário."} ${t.horario.inicio} às ${t.horario.fim}, ${t.horario.dias.map((d) => DIAS[d]).join(", ")}.` : "Desligado: envia a qualquer hora."}
         >
           <div className="grid grid-cols-2 gap-3">
             <Campo rotulo="Das">

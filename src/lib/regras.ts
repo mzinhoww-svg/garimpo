@@ -6,6 +6,24 @@
 /** Fuso dos horários de envio, do "hoje" dos limites e das datas na tela. */
 export const FUSO = process.env.TZ_NEGOCIO || "America/Cuiaba";
 
+const DDDS = "11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38 41 42 43 44 45 46 47 48 49 51 53 54 55 61 62 63 64 71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 93 94 96 98 99";
+const FUSO_DO_DDD: Record<string, string> = {
+  ...Object.fromEntries(DDDS.split(" ").map((d) => [d, "America/Sao_Paulo"])),
+  65: "America/Cuiaba", 66: "America/Cuiaba", 67: "America/Campo_Grande", 68: "America/Rio_Branco", 69: "America/Porto_Velho", 92: "America/Manaus", 95: "America/Boa_Vista", 97: "America/Manaus",
+};
+/** Todos os fusos em que pode haver um cliente. */
+export const FUSOS = [...new Set([FUSO, ...Object.values(FUSO_DO_DDD)])];
+
+const FUSO_DA_UF: Record<string, string> = { MT: "America/Cuiaba", MS: "America/Campo_Grande", AC: "America/Rio_Branco", RO: "America/Porto_Velho", AM: "America/Manaus", RR: "America/Boa_Vista" };
+
+/** O fuso do cliente: pelo estado escrito na cidade ("Cuiabá, MT") ou, sem ele, pelo DDD. Sem nenhum dos dois, o do negócio. */
+export function fusoDe(n: { whatsapp?: string | null; cidade?: string | null } | null | undefined): string {
+  const uf = (n?.cidade ?? "").match(/[\s,/(-](A[CLMP]|BA|CE|DF|ES|GO|M[AGST]|P[ABEIR]|R[JNORS]|S[CEP]|TO)\)?\s*$/)?.[1];
+  if (uf) return FUSO_DA_UF[uf] ?? "America/Sao_Paulo";
+  const ddd = (n?.whatsapp ?? "").replace(/\D/g, "").match(/^55(\d{2})\d{8,9}$/)?.[1];
+  return (ddd && FUSO_DO_DDD[ddd]) || FUSO;
+}
+
 export const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 /**
@@ -116,7 +134,7 @@ export const RETOMAR_ATE_DIAS = 180;
  * "2027-01-05" → esse dia entre 10h e 11h30 (sábado e domingo vão para segunda).
  * "2027-01-05T16:00" → esse dia, nessa hora, mesmo que seja hoje. null = data que não serve.
  */
-export function diaDeRetomar(quando: string, agora = new Date()): Date | null {
+export function diaDeRetomar(quando: string, agora = new Date(), fuso = FUSO): Date | null {
   const m = quando.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::00)?)?$/);
   if (!m) return null;
   const d = new Date(`${m[1]}T15:00:00Z`);
@@ -124,13 +142,13 @@ export function diaDeRetomar(quando: string, agora = new Date()): Date | null {
   const teto = agora.getTime() + RETOMAR_ATE_DIAS * 86_400_000;
   if (m[2]) {
     const hora = Number(m[2]) + Number(m[3]) / 60;
-    const em = inicioDoDia(d).getTime() + hora * 3_600_000;
+    const em = inicioDoDia(d, fuso).getTime() + hora * 3_600_000;
     return hora >= 7 && hora < 21 && Number(m[3]) < 60 && em > agora.getTime() && em <= teto ? new Date(em) : null;
   }
-  if (inicioDoDia(d).getTime() <= agora.getTime()) return null;
+  if (inicioDoDia(d, fuso).getTime() <= agora.getTime()) return null;
   const semana = d.getUTCDay();
   if (semana === 0 || semana === 6) d.setUTCDate(d.getUTCDate() + (semana === 6 ? 2 : 1));
-  const inicio = inicioDoDia(d).getTime();
+  const inicio = inicioDoDia(d, fuso).getTime();
   if (inicio > teto) return null;
   return new Date(inicio + (10 + Math.random() * 1.5) * 3_600_000);
 }

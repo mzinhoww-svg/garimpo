@@ -31,19 +31,35 @@ const DESCARTE_DIAS = 7;
 const PARADA_RECONQUISTA_MS = 30 * 86_400_000;
 /** O lembrete do Pix sai este tempo antes do vencimento quando ele vence antes do dia 3. */
 const ANTES_DO_VENCIMENTO_MS = 6 * 3_600_000;
+/** O que você escreve até uma hora depois de um robô é para passar por ele. */
+const PASSAR_DO_ROBO_MS = 3_600_000;
 const FOLGA_PIX_MS = 12 * 3_600_000;
 
 // ------------------------------------------------------------------ ramos
 
-export type Ramo = "dentista" | "psicologo" | "nutricionista" | "comida" | "advogado" | "outros";
+export type Ramo = "dentista" | "psicologo" | "nutricionista" | "comida" | "restaurante" | "padaria" | "mercado" | "beleza" | "advogado" | "outros";
 export const RAMOS: Record<Ramo, { nome: string; destaque: string; de: number; ate: number }> = {
   dentista: { nome: "Dentistas", destaque: "com os tratamentos e botão para agendar pelo WhatsApp", de: 9, ate: 11 },
   psicologo: { nome: "Psicólogos", destaque: "com as formas de atendimento e botão para marcar conversa", de: 11, ate: 14 },
   nutricionista: { nome: "Nutricionistas", destaque: "com os tipos de consulta e botão para agendar", de: 9, ate: 11 },
   comida: { nome: "Hamburguerias e pizzarias", destaque: "com o cardápio e pedido direto no WhatsApp", de: 14, ate: 17 },
+  restaurante: { nome: "Restaurantes", destaque: "com o cardápio e reserva de mesa pelo WhatsApp", de: 14, ate: 17 },
+  padaria: { nome: "Padarias e cafés", destaque: "com os produtos e encomendas pelo WhatsApp", de: 14, ate: 16 },
+  mercado: { nome: "Mercados", destaque: "com os setores e lista de compras pelo WhatsApp", de: 14, ate: 16 },
+  beleza: { nome: "Salões e barbearias", destaque: "com os serviços e pedido de horário pelo WhatsApp", de: 10, ate: 12 },
   advogado: { nome: "Advogados", destaque: "com os serviços e botão direto para o WhatsApp", de: 9, ate: 17 },
   outros: { nome: "Outros", destaque: "com os serviços e botão direto para o WhatsApp", de: 9, ate: 17 },
 };
+
+const COMIDA = /hambur|\bburg|pizz|\bacai\b|fast.?food/;
+/** A categoria diz mais que o nome. */
+const POR_PALAVRA: [Ramo, RegExp][] = [
+  ["comida", COMIDA],
+  ["beleza", /cabel[ei]|barbear|barber|barbeir|hairdress|manicure|pedicure|esmalter|sobrancelh|\bnails?\b|\bbeauty\b|(?:salao|studio|estudio|espaco|centro|instituto) d[ea] beleza|\bbeleza\b|\bsalao\b(?! (?:de |paroquial|comunit))/],
+  ["padaria", /padaria|panific|confeitar|cafeteria|doceria|\bbolos\b|\bbakery\b|\bcafe\b/],
+  ["mercado", /mercad(?:o|inho)\b(?! livre)|supermarket|mercearia|hortifruti|greengrocer|\bconvenience\b/],
+  ["comida", /lanch|delivery|\bfood\b/],
+];
 
 export function ramoDe(categoria: string | null | undefined, nome = ""): Ramo {
   const t = normalizar(`${categoria ?? ""} ${nome}`);
@@ -51,32 +67,41 @@ export function ramoDe(categoria: string | null | undefined, nome = ""): Ramo {
   if (/dentist|odonto|ortodont/.test(t)) return "dentista";
   if (/psicolog|psicotera|terapeuta/.test(t)) return "psicologo";
   if (/nutri/.test(t)) return "nutricionista";
-  if (/hambur|burg|pizz|lanch|restauran|food|acai|delivery/.test(t)) return "comida";
+  const [c, n] = [normalizar(categoria ?? ""), normalizar(nome)];
+  if (/churrascaria/.test(c)) return "restaurante";
+  // No Google, pizzaria e hamburgueria também aparecem só como "Restaurante".
+  if (/restauran/.test(c)) return COMIDA.test(`${c} ${n}`) ? "comida" : "restaurante";
+  for (const x of [c, n]) for (const [ramo, r] of POR_PALAVRA) if (r.test(x)) return ramo;
+  if (/restauran|churrasc|sushi|marmit|\bbistro\b|\bcantina\b/.test(n)) return "restaurante";
+  if (/burg|food|acai/.test(t)) return "comida";
   return "outros";
 }
 
 // ------------------------------------------------------------------ calendário
 
-const diaLocal = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: FUSO }).format(d);
-export const horaLocal = (d: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: FUSO, hour: "2-digit", hourCycle: "h23" }).format(d));
+const diaLocal = (d: Date, fuso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: fuso }).format(d);
+export const horaLocal = (d: Date, fuso = FUSO) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: fuso, hour: "2-digit", hourCycle: "h23" }).format(d));
 const minutos = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
 
-/** `dias` depois de `base`, no primeiro dia de envio, dentro da faixa do ramo. O minuto é fixo por negócio. */
-export function vaga(base: Date, dias: number, ramo: Ramo, h: Horario, semente: string): Date {
-  let dia = new Date(`${diaLocal(base)}T12:00:00Z`).getTime() + dias * 86_400_000;
+/** Feriado nacional e as vésperas de Natal e Ano Novo: ninguém quer uma retomada nesses dias. */
+const semRetomada = (dia: string) => feriadoNacional(dia) || /-12-(?:24|31)$/.test(dia);
+
+/** `dias` depois de `base`, no primeiro dia de envio, dentro da faixa do ramo, no fuso do cliente. O minuto é fixo por negócio. */
+export function vaga(base: Date, dias: number, ramo: Ramo, h: Horario, semente: string, fuso = FUSO): Date {
+  let dia = new Date(`${diaLocal(base, fuso)}T12:00:00Z`).getTime() + dias * 86_400_000;
   const texto = () => new Date(dia).toISOString().slice(0, 10);
-  for (let i = 0; i < 30 && (!h.dias.includes(new Date(dia).getUTCDay()) || feriadoNacional(texto())); i++) dia += 86_400_000;
+  for (let i = 0; i < 30 && (!h.dias.includes(new Date(dia).getUTCDay()) || semRetomada(texto())); i++) dia += 86_400_000;
   const [abre, fecha] = [minutos(h.inicio), minutos(h.fim)];
   let [de, ate] = [Math.max(abre, RAMOS[ramo].de * 60), Math.min(fecha, RAMOS[ramo].ate * 60)];
   if (de >= ate) [de, ate] = [abre, Math.max(abre + 1, fecha)];
   let x = 0;
   for (const c of semente) x = (Math.imul(x, 31) + c.charCodeAt(0)) >>> 0;
   // Meio-dia UTC cai no mesmo dia em todo o Brasil.
-  return new Date(inicioDoDia(new Date(dia)).getTime() + (de + (x % (ate - de))) * 60_000);
+  return new Date(inicioDoDia(new Date(dia), fuso).getTime() + (de + (x % (ate - de))) * 60_000);
 }
 
 /** A régua não tem "a qualquer hora": com a trava de horário desligada, vale a janela salva nela. */
-export const janelaAberta = (h: Horario, agora: Date) => dentroDoHorario({ ...h, ligado: true }, agora);
+export const janelaAberta = (h: Horario, agora: Date, fuso = FUSO) => !semRetomada(diaLocal(agora, fuso)) && dentroDoHorario({ ...h, ligado: true }, agora, fuso);
 
 // ------------------------------------------------------------------ plano de um negócio
 
@@ -85,6 +110,8 @@ export type Fatos = {
   id: string;
   etapa: string;
   ramo: Ramo;
+  /** Fuso do cliente (padrão: o do negócio). */
+  fuso?: string;
   conversaParada: boolean;
   /** Volta marcada (recesso ou data combinada). */
   retomarEm: Date | null;
@@ -133,8 +160,8 @@ type Agendar = (sequencia: Sequencia, passo: number, ciclo: string, quando: Date
 function planejarPix(c: NonNullable<Fatos["cobranca"]>, f: Fatos, nossa: Date, h: Horario, agora: Date, agendar: Agendar): Plano {
   if (c.expiraEm <= agora) return { estado: "VOCE", motivo: "O Pix venceu sem pagamento. Decida se renova, oferece outra coisa ou devolve para a régua." };
   const feitos = f.toques.filter((t) => t.sequencia === "PIX" && t.ciclo === c.id);
-  const lembrete = new Date(Math.max(Math.min(vaga(c.criadaEm, 3, f.ramo, h, f.id).getTime(), c.expiraEm.getTime() - ANTES_DO_VENCIMENTO_MS), nossa.getTime() + FOLGA_PIX_MS));
-  const ajuda = new Date(Math.max(vaga(c.criadaEm, 1, f.ramo, h, f.id).getTime(), nossa.getTime() + FOLGA_PIX_MS));
+  const lembrete = new Date(Math.max(Math.min(vaga(c.criadaEm, 3, f.ramo, h, f.id, f.fuso).getTime(), c.expiraEm.getTime() - ANTES_DO_VENCIMENTO_MS), nossa.getTime() + FOLGA_PIX_MS));
+  const ajuda = new Date(Math.max(vaga(c.criadaEm, 1, f.ramo, h, f.id, f.fuso).getTime(), nossa.getTime() + FOLGA_PIX_MS));
   const passo = feitos.some((t) => t.passo === 2) ? 3 : feitos.length || agora >= lembrete || ajuda >= lembrete ? 2 : 1;
   const quando = passo === 1 ? ajuda : lembrete;
   if (passo === 3 || quando >= c.expiraEm) return { estado: "ESPERA", motivo: "Aguardando o pagamento até o vencimento." };
@@ -152,11 +179,17 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   const primeira = f.falas.find((x) => x.nossa);
   if (!primeira) return { estado: "FORA", motivo: "Ainda não recebeu a abertura." };
   // Data que passou há mais de um dia ficou esquecida (a IA foi desligada, por exemplo): não segura mais.
-  if (f.retomarEm && agora.getTime() - f.retomarEm.getTime() < 86_400_000) return { estado: "ESPERA", motivo: `Volta marcada para ${f.retomarEm.toLocaleDateString("pt-BR", { timeZone: FUSO })}.` };
+  if (f.retomarEm && agora.getTime() - f.retomarEm.getTime() < 86_400_000) return { estado: "ESPERA", motivo: `Volta marcada para ${f.retomarEm.toLocaleDateString("pt-BR", { timeZone: f.fuso ?? FUSO })}.` };
 
   const depois = (em: Date) => !f.devolvidaEm || em > f.devolvidaEm;
-  const respondeuAntes = (x: FalaRegua) => f.falas.some((y) => !y.nossa && y.em < x.em);
-  if (f.falas.some((x) => depois(x.em) && (x.quem === "VOCE" || (x.quem === "AGENTE" && respondeuAntes(x))))) return { estado: "VOCE", motivo: "Você ou outro agente assumiu esta conversa." };
+  // Passar por um robô de atendimento não é assumir a conversa: ninguém respondeu ainda.
+  const assumiu = (x: FalaRegua) => {
+    if (x.quem !== "VOCE" && x.quem !== "AGENTE") return false;
+    const antes = f.falas.filter((y) => !y.nossa && y.em < x.em);
+    if (antes.some((y) => !y.automatica)) return true;
+    return x.quem === "VOCE" && !(antes.length && x.em.getTime() - antes.at(-1)!.em.getTime() < PASSAR_DO_ROBO_MS);
+  };
+  if (f.falas.some((x) => depois(x.em) && assumiu(x))) return { estado: "VOCE", motivo: "Você ou outro agente assumiu esta conversa." };
 
   const gente = f.falas.findLast((x) => !x.nossa && !x.automatica);
   const nossa = f.falas.findLast((x) => x.nossa)!;
@@ -186,7 +219,7 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
       return reconquista.em.getTime() + DESCARTE_DIAS * 86_400_000 <= agora.getTime() ? { estado: "DESCARTAR", motivo: "Não respondeu à reconquista." } : { estado: "FIM", motivo: "Reconquista enviada. Aguardando resposta até o descarte." };
     }
     const ultima = Math.max(nossa.em.getTime(), gente!.em.getTime(), f.devolvidaEm?.getTime() ?? 0);
-    const quando = vaga(new Date(ultima), SEQUENCIAS.RECONQUISTA.dias[0], f.ramo, h, f.id);
+    const quando = vaga(new Date(ultima), SEQUENCIAS.RECONQUISTA.dias[0], f.ramo, h, f.id, f.fuso);
     if (agora.getTime() - quando.getTime() > PARADA_RECONQUISTA_MS) return { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
     return agendar("RECONQUISTA", 1, "0", quando);
   };
@@ -211,8 +244,8 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
     return fim <= agora.getTime() ? { estado: "DESCARTAR", motivo: "Não respondeu a nenhuma mensagem." } : { estado: "FIM", motivo: "Sequência completa. Aguardando resposta até o descarte." };
   }
   // Pelos dias da sequência e nunca colado na nossa última mensagem.
-  const minimos = [vaga(nossa.em, sequencia === "PROPOSTA" && passo === 1 ? 1 : FOLGA_DIAS, f.ramo, h, f.id), ...[f.devolvidaEm, f.retomarEm].flatMap((x) => (x ? [vaga(x, 1, f.ramo, h, f.id)] : []))];
-  const quandoSai = (p: number) => new Date(Math.max(vaga(base, dias[p - 1], f.ramo, h, f.id).getTime(), ...minimos.map((m) => m.getTime())));
+  const minimos = [vaga(nossa.em, sequencia === "PROPOSTA" && passo === 1 ? 1 : FOLGA_DIAS, f.ramo, h, f.id, f.fuso), ...[f.devolvidaEm, f.retomarEm].flatMap((x) => (x ? [vaga(x, 1, f.ramo, h, f.id, f.fuso)] : []))];
+  const quandoSai = (p: number) => new Date(Math.max(vaga(base, dias[p - 1], f.ramo, h, f.id, f.fuso).getTime(), ...minimos.map((m) => m.getTime())));
   let quando = quandoSai(passo);
   const ultima = f.ofertas.reduce<OfertaFeita | null>((a, o) => (!a || o.degrau > a.degrau ? o : a), null);
   /** O desconto do passo só sai se for o próximo da escada e a oferta anterior já venceu. */
@@ -222,8 +255,8 @@ export function planejar(f: Fatos, h: Horario, agora = new Date()): Plano {
   };
   // Oferta atrasada não é pulada: senão a escada perderia um degrau.
   while (passo < dias.length && (!vez(passo) || (agora.getTime() - quando.getTime() > ATRASO_MS && !(sequencia === "PROPOSTA" && passo > 1)))) quando = quandoSai(++passo);
-  if (sequencia === "PROPOSTA" && passo === 3 && ultima!.validaAte! > quando) quando = vaga(ultima!.validaAte!, 1, f.ramo, h, f.id);
-  if (sequencia === "PROPOSTA" && passo === 4 && ultima?.validaAte && ultima.validaAte > quando) quando = vaga(ultima.validaAte, 1, f.ramo, h, f.id);
+  if (sequencia === "PROPOSTA" && passo === 3 && ultima!.validaAte! > quando) quando = vaga(ultima!.validaAte!, 1, f.ramo, h, f.id, f.fuso);
+  if (sequencia === "PROPOSTA" && passo === 4 && ultima?.validaAte && ultima.validaAte > quando) quando = vaga(ultima.validaAte, 1, f.ramo, h, f.id, f.fuso);
   // Conversa antiga (de antes de ligar a régua, por exemplo) não recebe uma despedida do nada.
   if (agora.getTime() - quando.getTime() > PARADA_MS) return assunto ? acabou("") : { estado: "VOCE", motivo: "Parada há tempo demais para a régua retomar sozinha. Devolva se quiser que ela retome." };
   return agendar(sequencia, passo, ciclo, quando, sequencia === "PROPOSTA" && (passo === 2 || passo === 3) ? passo - 1 : undefined);
@@ -252,8 +285,8 @@ export function problemaDoPasso(sequencia: string, passo: number, texto: string)
 /** "da Clínica", "do Studio" ou, sem pista no nome, "de João Silva". */
 function artigo(nome: string): "a" | "o" | "" {
   const t = normalizar(nome);
-  if (/^(?:dra\b|a |as |clinica|casa|hamburgueria|pizzaria|lanchonete|padaria|academia|loja|odonto|policlinica|cantina|confeitaria|marcenaria|farmacia|oficina|barbearia)/.test(t) || /\bpsicologa\b/.test(t)) return "a";
-  if (/^(?:dr\b|o |os |consultorio|studio|estudio|instituto|espaco|restaurante|centro|atelie|cafe\b|bar\b|salao|laboratorio|emporio|hospital|grupo)/.test(t) || /\bpsicologo\b/.test(t)) return "o";
+  if (/^(?:dra\b|a |as |clinica|casa|hamburgueria|pizzaria|lanchonete|padaria|panificadora|mercearia|cafeteria|churrascaria|peixaria|esmalteria|academia|loja|odonto|policlinica|cantina|confeitaria|marcenaria|farmacia|oficina|barbearia)/.test(t) || /\bpsicologa\b/.test(t)) return "a";
+  if (/^(?:dr\b|o |os |consultorio|studio|estudio|instituto|espaco|restaurante|mercado|supermercado|mini ?mercado|bistro|centro|atelie|cafe\b|bar\b|salao|laboratorio|emporio|hospital|grupo)/.test(t) || /\bpsicologo\b/.test(t)) return "o";
   return "";
 }
 

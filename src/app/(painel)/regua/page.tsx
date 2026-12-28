@@ -112,7 +112,7 @@ export default async function PaginaRegua() {
             <h2 className="text-[17px]">{c.ligada ? "Régua ligada" : "Régua desligada"}</h2>
             <p className="mt-1 text-[14px] text-tinta-3">
               {c.ligada
-                ? `Hoje: ${hoje} de ${conversa.limiteDia} envios automáticos. Envia das ${inicio} às ${fim}, hora de Cuiabá, fora de feriados.`
+                ? `Hoje: ${hoje} de ${conversa.limiteDia} envios automáticos. Envia das ${inicio} às ${fim}, na hora de cada cliente, fora de feriados e vésperas de Natal e Ano Novo.`
                 : "Nada sai por aqui. A lista abaixo é a simulação de quem receberia o quê e quando."}
             </p>
           </div>

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dentroDoHorario, feriadoNacional } from "../src/lib/regras.ts";
-import { chaveDe, horaLocal, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, ramoDe, SEQUENCIAS, soConfirmou, TEXTOS, vaga } from "../src/lib/regua-regras.ts";
+import { dentroDoHorario, feriadoNacional, fusoDe } from "../src/lib/regras.ts";
+import { chaveDe, horaLocal, janelaAberta, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, ramoDe, SEQUENCIAS, soConfirmou, TEXTOS, vaga } from "../src/lib/regua-regras.ts";
 
 const H = { ligado: true, inicio: "09:00", fim: "18:00", dias: [1, 2, 3, 4, 5] };
 // Horários em Cuiabá (UTC−4). 4/1/2027 é segunda.
@@ -45,7 +45,11 @@ const casos = [
   ["voltou a responder: ciclo novo, do começo", { etapa: "RESPONDEU", falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T11:00"), nossa("2027-01-04T11:05", "IA"), nossa("2027-01-06T11:05", "REGUA"), dela("2027-01-07T09:00"), nossa("2027-01-07T09:05", "IA")], toques: [toque("SUMIU", 1, "2027-01-06T11:05", d("2027-01-04T11:00").toISOString())] }, "SUMIU 1 2027-01-11", "2027-01-07T12:00"],
   ["você escreveu: sai da régua", { falas: [nossa("2027-01-04T10:00"), nossa("2027-01-04T11:00", "VOCE")] }, "VOCE"],
   ["você devolveu: volta", { falas: [nossa("2027-01-04T10:00"), nossa("2027-01-04T11:00", "VOCE")], devolvidaEm: d("2027-01-04T11:30") }, "SEM_RESPOSTA 1 2027-01-07"],
-  ["outro agente assumiu depois do robô", { falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T10:01", "Recesso", true), nossa("2027-01-04T10:30")] }, "VOCE"],
+  ["agente passou pelo robô: continua na régua", { falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T10:01", "Digite 1", true), nossa("2027-01-04T10:30")] }, "SEM_RESPOSTA 1 2027-01-07"],
+  ["você passou pelo robô: continua na régua", { falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T10:01", "Digite 1", true), nossa("2027-01-04T10:30", "VOCE")] }, "SEM_RESPOSTA 1 2027-01-07"],
+  ["você escreveu bem depois do robô: assumiu", { falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T10:01", "Digite 1", true), nossa("2027-01-04T11:30", "VOCE")] }, "VOCE"],
+  ["agente falou com gente depois do robô: assumiu", { falas: [nossa("2027-01-04T10:00"), dela("2027-01-04T10:01", "Digite 1", true), dela("2027-01-04T10:20"), nossa("2027-01-04T10:30")] }, "VOCE"],
+  ["véspera de Ano Novo: vai para o próximo dia útil", { falas: [nossa("2026-12-28T10:00")] }, "SEM_RESPOSTA 1 2027-01-04", "2026-12-28T12:00"],
   ["recesso com volta marcada espera", { retomarEm: d("2027-01-12T10:00") }, "ESPERA"],
   ["conversa parada", { conversaParada: true }, "VOCE"],
   ["pausada", { pausada: true }, "PAUSADA"],
@@ -108,6 +112,34 @@ test("confirmação simples", () => {
 });
 test("ramo pela categoria", () => {
   for (const [c, r] of [["Dentista", "dentista"], ["Clínica odontológica", "dentista"], ["Psicóloga", "psicologo"], ["Nutricionista", "nutricionista"], ["Hamburgueria", "comida"], ["Pizzaria", "comida"], ["Advogado", "advogado"], ["Escritório de advocacia", "advogado"], ["Marcenaria", "outros"], [null, "outros"]]) assert.equal(ramoDe(c), r);
+});
+test("ramo: a categoria vem antes do nome, e restaurante genérico cede para pizzaria", () => {
+  for (const [c, n, r] of [
+    ["Restaurante", "Sabor do Mar", "restaurante"], ["restaurant", "Grill do Zé", "restaurante"], ["Restaurante", "Restaurante e Café Central", "restaurante"], ["Churrascaria", "Churrascaria e Pizzaria Sul", "restaurante"],
+    ["Restaurante", "Zé Hamburgueria", "comida"], ["restaurant", "Restaurante Pizza Boa", "comida"], ["Lanchonete", "Xis", "comida"],
+    ["Padaria", "Pão e Mini Mercado", "padaria"], ["Confeitaria", "Doces da Lu", "padaria"], ["Cafeteria", "Grão", "padaria"], ["bakery", "Trigo", "padaria"],
+    ["Mercearia", "Mercado, Açougue e Padaria Silva", "mercado"], ["Supermercado", "Bom Preço", "mercado"], ["supermarket", "Bom Preço", "mercado"],
+    ["Barbearia", "Corte", "beleza"], ["Salão de Beleza", "Lu Hair", "beleza"], ["Cabeleireiro", "Lu", "beleza"], ["Manicure", "Lu", "beleza"], [null, "Studio de Beleza Lu", "beleza"],
+    ["Academia", "Corpo", "outros"], [null, "Salão de Festas Lua", "outros"],
+  ]) assert.equal(ramoDe(c, n), r, `${c} / ${n}`);
+});
+test("fuso do cliente: estado escrito na cidade, depois o DDD", () => {
+  for (const [whatsapp, cidade, fuso] of [
+    ["5565999990000", "Cuiabá, MT", "America/Cuiaba"], ["5547999990000", "Itapema", "America/Sao_Paulo"], ["554733330000", null, "America/Sao_Paulo"], ["5511999990000", "Cuiabá, MT", "America/Cuiaba"],
+    ["5565999990000", "Itapema - SC", "America/Sao_Paulo"], ["5568999990000", null, "America/Rio_Branco"], ["14155550000", null, "America/Cuiaba"], [null, null, "America/Cuiaba"],
+  ]) assert.equal(fusoDe({ whatsapp, cidade }), fuso, `${whatsapp} ${cidade}`);
+});
+test("a régua segue o relógio do cliente", () => {
+  const SP = "America/Sao_Paulo";
+  for (const id of ["a", "b", "xyz"]) {
+    const v = vaga(d("2027-01-04T10:00"), 3, "dentista", H, id, SP);
+    assert.ok(horaLocal(v, SP) >= 9 && horaLocal(v, SP) < 11);
+    assert.equal(vaga(d("2027-01-04T10:00"), 3, "dentista", H, id).getTime() - v.getTime(), 3_600_000);
+  }
+  // 8h30 em Cuiabá são 9h30 em Itapema; 17h30 são 18h30.
+  assert.ok(janelaAberta(H, d("2027-01-04T08:30"), SP) && !janelaAberta(H, d("2027-01-04T08:30")));
+  assert.ok(!janelaAberta(H, d("2027-01-04T17:30"), SP) && janelaAberta(H, d("2027-01-04T17:30")));
+  assert.ok(!janelaAberta(H, d("2026-12-31T10:00")) && janelaAberta(H, d("2026-12-30T10:00")), "véspera de Ano Novo");
 });
 test("artigo antes do nome do negócio", () => {
   const t = (n) => preencherTexto("página para a [negócio], a cara da [negócio]", { "negócio": n });

@@ -11,7 +11,7 @@ import { checarTexto } from "@/lib/lista-negra";
 import { moverEtapa } from "@/lib/negocios";
 import { diaEHora, reais } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
-import { FUSO, type Horario } from "@/lib/regras";
+import { fusoDe, FUSOS, type Horario } from "@/lib/regras";
 import { chaveDe, horaLocal, janelaAberta, LACUNA_DA_HORA, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
 import { emOrdem, revisarPasso, textosDaRegua, VIU } from "@/lib/regua-textos";
 import { temSiteProprio } from "@/lib/site";
@@ -33,6 +33,7 @@ const SELECIONA = {
   nome: true,
   categoria: true,
   cidade: true,
+  whatsapp: true,
   site: true,
   etapa: true,
   conversaPausada: true,
@@ -60,6 +61,7 @@ function fatosDe(n: Linha, visitas: Date[], ignorarToque?: string): Fatos {
     id: n.id,
     etapa: n.etapa,
     ramo: ramoDe(n.categoria, n.nome),
+    fuso: fusoDe(n),
     conversaParada: n.conversaPausada,
     retomarEm: n.retomarEm,
     temSite: temSiteProprio(n.site),
@@ -144,12 +146,12 @@ async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Seq
       "negócio": n.nome,
       "destaque do ramo": RAMOS[ramoDe(n.categoria, n.nome)].destaque,
       link: previa?.link,
-      validade: previa?.ate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: FUSO }),
+      validade: previa?.ate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: fusoDe(n) }),
       "último assunto": m.texto.includes("[último assunto]") ? await ultimoAssunto(n) : null,
       // "Atualizei o exemplo" só é verdade se há uma prévia mais nova que a conversa.
       "link atualizado": previa && conversou && n.previas[0].criadoEm > conversou ? previa.link : null,
       "preço": preco,
-      "data e hora": pix && diaEHora(pix.expiraEm),
+      "data e hora": pix && diaEHora(pix.expiraEm, fusoDe(n)),
     };
     // O prazo da oferta começa a contar no envio: enviarMensagem preenche.
     const texto = preencherTexto(m.texto, valores, degrau !== undefined);
@@ -181,7 +183,7 @@ export async function pularPasso(id: string): Promise<boolean> {
   const [item] = await lerItens({ id });
   const p = item?.plano;
   if (p?.estado !== "AGENDADA") return false;
-  await db.toque.create({ data: { negocioId: id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, ramo: ramoDe(item.negocio.categoria, item.negocio.nome), hora: horaLocal(new Date()), status: "PULADO" } });
+  await db.toque.create({ data: { negocioId: id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, ramo: ramoDe(item.negocio.categoria, item.negocio.nome), hora: horaLocal(new Date(), fusoDe(item.negocio)), status: "PULADO" } });
   await mudar(id, { estado: "ATIVA", motivo: null, ...SEM_TEXTO });
   return true;
 }
@@ -253,14 +255,14 @@ export async function andarRegua(): Promise<void> {
   if (passouDoLimiteDeParadas(semana.contatados, semana.pediram)) return parar(`${semana.pediram} de ${semana.contatados} contatos dos últimos 7 dias pediram para parar. Reveja os textos antes de ligar de novo.`);
   const agora = new Date();
   const [{ horario }, conversa] = await Promise.all([lerExtras(), configConversa()]);
-  if (conversa.pausado || !janelaAberta(horario, agora)) return;
+  if (conversa.pausado || !FUSOS.some((fuso) => janelaAberta(horario, agora, fuso))) return;
   if (c.proximoToqueEm && new Date(c.proximoToqueEm) > agora) return;
 
   const fila = await filaDaRegua();
   for (const { negocio: n, plano } of fila) if (plano.estado === "DESCARTAR") await descartar(n.id);
   // Passo com as duas versões fora do ar: espera um texto novo, sem pausar o negócio nem travar a fila.
   const noAr = new Set((await textosDaRegua()).map((t) => `${t.sequencia}/${t.passo}`));
-  const vencidos = fila.filter((i): i is ItemRegua & { plano: Agendada } => i.plano.estado === "AGENDADA" && i.plano.quando <= agora && (noAr.has(`${i.plano.sequencia}/${i.plano.passo}`) || i.negocio.regua?.estado === "APROVADA"));
+  const vencidos = fila.filter((i): i is ItemRegua & { plano: Agendada } => i.plano.estado === "AGENDADA" && i.plano.quando <= agora && janelaAberta(horario, agora, fusoDe(i.negocio)) && (noAr.has(`${i.plano.sequencia}/${i.plano.passo}`) || i.negocio.regua?.estado === "APROVADA"));
 
   // Texto em revisão que não serve mais (a conversa andou): volta para a fila.
   const vale = new Map(fila.flatMap((i) => (i.plano.estado === "AGENDADA" ? [[i.negocio.id, chaveDe(i.plano)] as const] : [])));
@@ -375,7 +377,7 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
   if (!t) return semTexto(n, p);
   // A chave única (negócio, sequência, passo, ciclo) é o que impede o mesmo passo de sair duas vezes.
   const toque = await db.toque
-    .create({ data: { negocioId: n.id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, mensagemId: t.mensagemId, versao: t.versao, ramo: ramoDe(n.categoria, n.nome), hora: horaLocal(new Date()) } })
+    .create({ data: { negocioId: n.id, sequencia: p.sequencia, passo: p.passo, ciclo: p.ciclo, mensagemId: t.mensagemId, versao: t.versao, ramo: ramoDe(n.categoria, n.nome), hora: horaLocal(new Date(), fusoDe(n)) } })
     .catch((e) => {
       if ((e as { code?: string }).code === "P2002") return null;
       throw e;
@@ -390,7 +392,7 @@ async function enviarToque(n: Linha, p: Agendada, horario: Horario) {
       conferir: async (tx) => {
         if (!(await configRegua(tx)).ligada) return "A régua foi desligada.";
         const [agora] = await lerItens({ id: n.id }, tx, toque.id);
-        if (agora?.plano.estado !== "AGENDADA" || chaveDe(agora.plano) !== chave || !janelaAberta(horario, new Date())) return "A conversa andou antes do envio.";
+        if (agora?.plano.estado !== "AGENDADA" || chaveDe(agora.plano) !== chave || !janelaAberta(horario, new Date(), fusoDe(n))) return "A conversa andou antes do envio.";
         return null;
       },
     }));

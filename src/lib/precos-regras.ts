@@ -30,6 +30,8 @@ export type SituacaoPreco = {
   proximo: { degrau: number; valor: number; horas: number | null } | null;
   /** Valores que a própria pessoa propôs, entre o próximo degrau e o preço em vigor: aceitar custa menos que descer. */
   propostos: number[];
+  /** Fuso do cliente: as datas ditas a ele saem na hora dele. */
+  fuso?: string;
 };
 
 /** `genteEm`: última fala de uma pessoa. Só se baixa o preço de quem respondeu depois da última oferta. */
@@ -50,8 +52,8 @@ export function situacaoDoPreco(c: ConfigPrecos, ofertas: OfertaFeita[], genteEm
 export const validadeDe = (horas: number | null, agora = new Date()) => (horas ? new Date(Math.ceil((agora.getTime() + horas * 3_600_000) / 3_600_000) * 3_600_000) : null);
 
 /** "30/12 às 15h" */
-export function diaEHora(d: Date): string {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("pt-BR", { timeZone: FUSO, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+export function diaEHora(d: Date, fuso = FUSO): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("pt-BR", { timeZone: fuso, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.day}/${p.month} às ${Number(p.hour)}h${p.minute === "00" ? "" : p.minute}`;
 }
 /** "R$ 1.000" (sem centavos quando não há). */
@@ -127,9 +129,9 @@ const VALIDADE = new RegExp(String.raw`\bate (?:as |o |a |esta |essa |este |dia 
 const ENTREGA = /\b(?:pront[oa]|no ar|entreg\w+|fic[ao])\b[^.!?\d]{0,24}\b(?:em|ate|de)\s+(?:ate |so |apenas |uns )?(\d{1,2}|um|uma|dois|duas|tres) ?(h|horas?|dias?|semanas?|mes|meses)\b/g;
 
 /** Prazo de oferta ou de entrega que o sistema não deu. */
-function prazoInventado(texto: string, prazoDias: number, citaPreco: boolean, certos: (Date | null | undefined)[]): string | null {
+function prazoInventado(texto: string, prazoDias: number, citaPreco: boolean, certos: (Date | null | undefined)[], fuso?: string): string | null {
   let t = normalizar(texto).replace(/https?:\/\/\S+/g, " ").replaceAll("[data e hora]", " ");
-  for (const c of certos) if (c) t = t.replaceAll(normalizar(diaEHora(c)), " ");
+  for (const c of certos) if (c) t = t.replaceAll(normalizar(diaEHora(c, fuso)), " ");
   for (const m of t.matchAll(ENTREGA)) {
     const n = Number(m[1]) || EXTENSO[m[1]];
     const emDias = m[2].startsWith("h") ? n / 24 : m[2].startsWith("d") ? n : m[2].startsWith("s") ? n * 7 : n * 30;
@@ -172,7 +174,7 @@ export function lerPreco(texto: string, c: ConfigPrecos, s: SituacaoPreco, degra
   const citados = precosNoTexto(texto);
   const errado = citados.find((p) => p.valor === null || !podem.has(p.valor));
   if (errado) return { problema: errado.trecho, oferta: null };
-  const prazo = prazoInventado(texto, c.prazoDias, citados.length > 0, [s.vigente.validaAte, ...prazos]);
+  const prazo = prazoInventado(texto, c.prazoDias, citados.length > 0, [s.vigente.validaAte, ...prazos], s.fuso);
   if (prazo) return { problema: prazo, prazo: true, oferta: null };
   const cita = (v: number) => citados.some((p) => p.valor === v);
   if (s.feito < 0) return { problema: null, oferta: cita(s.cheio) ? { degrau: 0, ...c.degraus[0] } : null };
@@ -182,9 +184,9 @@ export function lerPreco(texto: string, c: ConfigPrecos, s: SituacaoPreco, degra
 }
 
 /** Preenche "[data e hora]" com o prazo; a oferta que não diz o prazo ganha uma frase com ele. */
-export function comPrazo(texto: string, validaAte: Date | null, oferta: boolean): string {
+export function comPrazo(texto: string, validaAte: Date | null, oferta: boolean, fuso?: string): string {
   if (!validaAte) return texto;
-  const quando = diaEHora(validaAte);
+  const quando = diaEHora(validaAte, fuso);
   if (texto.includes("[data e hora]")) return texto.replaceAll("[data e hora]", quando);
   return oferta && !texto.includes(quando) ? `${texto.trimEnd()} Esse valor vale até ${quando}.` : texto;
 }
@@ -193,7 +195,7 @@ export function comPrazo(texto: string, validaAte: Date | null, oferta: boolean)
 export function precoParaIa(c: ConfigPrecos, s: SituacaoPreco, cobra: boolean, agora = new Date()): string {
   const l = [`- Preço cheio: ${reais(s.cheio)}, à vista no Pix, no ar em até ${c.prazoDias} dias.`];
   if (s.feito < 0) l.push(`- Ainda não dissemos o preço. Só diga quando perguntarem ou quando a pessoa já contou o que precisa e mostrou interesse. A proposta tem cinco partes, em até 4 frases: o que ela disse que precisa, o que está incluído, o prazo de até ${c.prazoDias} dias, ${reais(s.cheio)} e uma pergunta para avançar. Não fale em desconto.`);
-  else if (s.vigente.degrau) l.push(`- Em vigor agora: ${reais(s.vigente.valor)}${s.vigente.validaAte ? `, até ${diaEHora(s.vigente.validaAte)}` : ""}. Pode repetir este valor.`);
+  else if (s.vigente.degrau) l.push(`- Em vigor agora: ${reais(s.vigente.valor)}${s.vigente.validaAte ? `, até ${diaEHora(s.vigente.validaAte, s.fuso)}` : ""}. Pode repetir este valor.`);
   else l.push(`- Já dissemos ${reais(s.cheio)}. ${s.feito > 0 ? "O desconto que demos venceu e não volta." : "É o valor em vigor."}`);
   if (s.feito >= 0 && s.proximo) {
     const v = validadeDe(s.proximo.horas, agora);
