@@ -20,12 +20,12 @@ export async function precoDoNegocio(negocioId: string, c: Cliente = db): Promis
   const [ofertas, falas, n] = await Promise.all([
     c.oferta.findMany({ where: { negocioId } }),
     c.evento.findMany({ where: { negocioId, tipo: "RESPOSTA_RECEBIDA", automatica: false }, orderBy: { criadoEm: "desc" }, take: 10, select: { texto: true, criadoEm: true } }),
-    c.negocio.findUnique({ where: { id: negocioId }, select: { whatsapp: true, cidade: true } }),
+    c.negocio.findUnique({ where: { id: negocioId }, select: { nome: true, whatsapp: true, cidade: true } }),
   ]);
   const ultima = ofertas.reduce<Date | null>((a, o) => (!a || o.criadoEm > a ? o.criadoEm : a), null);
   const doCliente = falas.filter((e) => !ultima || e.criadoEm > ultima).flatMap((e) => valoresCitados(e.texto));
   const s = situacaoDoPreco(cfg, ofertas.map((o) => ({ degrau: o.degrau, valor: o.valor, validaAte: o.validaAte, em: o.criadoEm })), falas[0]?.criadoEm ?? null, new Date(), doCliente);
-  return { ...s, fuso: fusoDe(n) };
+  return { ...s, fuso: fusoDe(n), nome: n?.nome };
 }
 
 export async function registrarOferta(o: { negocioId: string; degrau: number; valor: number; validaAte: Date | null; origem: Origem }, c: Cliente = db) {
