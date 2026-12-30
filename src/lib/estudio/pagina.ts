@@ -108,24 +108,31 @@ export function montarPagina(ramoId: string, v: Valores): string {
   const tel = seguro(v.tel_link, /^tel:\+?\d+$/);
   const mapa = seguro(v.maps_link, /^https:\/\//) || (v.endereco ? esc(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${v.nome} ${v.endereco}`)}`) : "");
   const logo = fotoValida(v.logo);
-  const frase = v.frase || (cidade ? esp.frase.replace("{cidade}", cidade) : esp.frase.replace(/ em \{cidade\}/, ""));
+  const agenda = ramo.tipo === "agenda";
+  const nao = (x?: string) => /^n[aã]o$/i.test(x?.trim() ?? "");
+  // Quem atende por ordem de chegada não reserva mesa nem marca hora.
+  const chegada = agenda && nao(v.reserva);
+  const reserva = ramo.reserva && !nao(v.reserva);
+  const modos = (ramo.modos ?? []).filter((m) => !nao(v.entrega) || !/entreg|receber/i.test(m));
+  const rotulos = chegada
+    ? { ...ramo.rotulos, secao: "Escolha e venha", botao: "Ver os serviços", barra: "Perguntar da fila", mensagem: "Oi! Quero ir aí hoje. Como está a fila?", nota: ramo.rotulos.nota.replace("Serviços e horários", "Serviços") }
+    : ramo.rotulos;
+  const fraseDoRamo = chegada ? esp.frase.replace("com hora marcada", "por ordem de chegada") : esp.frase;
+  const frase = v.frase || (cidade ? fraseDoRamo.replace("{cidade}", cidade) : fraseDoRamo.replace(/ em \{cidade\}/, ""));
   const [h1m, h1] = tamanhos(nome, tema.tamanho, capa);
   const notaNum = Number((v.nota ?? "").replace(",", "."));
   const nota = notaNum.toFixed(1).replace(".", ",");
   const endereco = (v.endereco ?? "").replace(/,?\s*\d{5}-?\d{3}\s*$/, "").replace(/^\d{8} - /, "");
   const comNota = notaNum >= 4 && Number(v.avaliacoes) > 0;
   const quantas = Number(v.avaliacoes || 0).toLocaleString("pt-BR");
-  const agenda = ramo.tipo === "agenda";
-  // Quem atende por ordem de chegada não reserva mesa.
-  const reserva = ramo.reserva && !/^n[aã]o$/i.test(v.reserva?.trim() ?? "");
   const rotuloZap = zap ? "no WhatsApp" : "por telefone";
   const og = e.og;
-  const mensagem = ramo.rotulos.mensagem;
+  const mensagem = rotulos.mensagem;
 
   const selo = logo ? `<span class="selo ${tema.selo}">${img(logo, false, false, "")}</span>` : `<span class="selo ${tema.selo}" aria-hidden="true">${esc(iniciaisDe(nome))}</span>`;
   const estrelas = `<span class="estrelas" aria-hidden="true">${estrela.repeat(5)}<span style="width:${Math.min(100, notaNum * 20).toFixed(0)}%">${estrela.repeat(5)}</span></span>`;
   const notaCapa = comNota ? `<a class="nota" href="${mapa || "#onde"}"${mapa ? ' target="_blank" rel="noopener"' : ""}><strong>${nota}</strong><span>${estrelas}${quantas} avaliações no Google</span></a>` : "";
-  const acoes = `<div class="acoes"><a class="botao" href="#${agenda ? "agenda" : "pedido"}">${ramo.rotulos.botao}</a><a class="botao vazado" href="${reserva ? "#reserva" : "#onde"}">${reserva ? "Reservar mesa" : "Como chegar"}</a></div>`;
+  const acoes = `<div class="acoes"><a class="botao" href="#${agenda ? "agenda" : "pedido"}">${rotulos.botao}</a><a class="botao vazado" href="${reserva ? "#reserva" : "#onde"}">${reserva ? "Reservar mesa" : "Como chegar"}</a></div>`;
   const titulo = `<h1>${esc(nome)}</h1>`;
   const texto = `<p class="frase">${esc(frase)}</p>`;
 
@@ -136,34 +143,34 @@ export function montarPagina(ramoId: string, v: Valores): string {
 
   const preco = (it: Item) => (it.preco ? `<span class="preco">${esc(/^\d/.test(it.preco) ? `R$ ${it.preco}` : it.preco)}</span>` : "");
   const op = (n: string, valor: string, marcado = false, rotulo = valor) => `<label class="op"><input type="radio" name="${n}" value="${esc(valor)}"${marcado ? " checked" : ""}><span>${esc(rotulo)}</span></label>`;
-  const aviso = e.exemplo ? `<p class="aviso">${esc(ramo.rotulos.nota)}</p>` : "";
+  const aviso = e.exemplo ? `<p class="aviso">${esc(rotulos.nota)}</p>` : "";
   const ficha = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
   const cartao = (it: Item) =>
     `<li class="item${it.foto ? "" : " semfoto"}" data-n="${esc(it.nome)}">${it.foto ? `<div class="img">${img(it.foto, false, false, Object.hasOwn(FOTOS, it.foto) ? undefined : it.nome)}</div>` : ""}<div class="dados"><strong>${esc(it.nome)}</strong>${it.texto ? `<p>${esc(it.texto)}</p>` : ""}${preco(it)}</div><div class="conta"><button type="button" class="menos" aria-label="Tirar ${esc(it.nome)}">${I.menos}</button><output>0</output><button type="button" class="mais" aria-label="Adicionar ${esc(it.nome)}">${I.mais}</button></div></li>`;
 
-  const pedidoHtml = () => `<section class="secao" id="pedido"><div class="dentro"><h2>${ramo.rotulos.secao}</h2>${aviso}${ramo.livre ? `<div class="busca">${I.lupa}<input class="campo" type="search" aria-label="Buscar produto" placeholder="Buscar produto" autocomplete="off"></div>` : ""}</div>
-${e.grupos.length > 1 ? `<nav class="abas" aria-label="${ramo.rotulos.secao}"><div class="dentro">${e.grupos.map((g, k) => `<a href="#g-${k}-${ficha(g.nome)}" aria-current="${k === 0}">${esc(g.nome)}</a>`).join("")}</div></nav>` : ""}
+  const pedidoHtml = () => `<section class="secao" id="pedido"><div class="dentro"><h2>${rotulos.secao}</h2>${aviso}${ramo.livre ? `<div class="busca">${I.lupa}<input class="campo" type="search" aria-label="Buscar produto" placeholder="Buscar produto" autocomplete="off"></div>` : ""}</div>
+${e.grupos.length > 1 ? `<nav class="abas" aria-label="${rotulos.secao}"><div class="dentro">${e.grupos.map((g, k) => `<a href="#g-${k}-${ficha(g.nome)}" aria-current="${k === 0}">${esc(g.nome)}</a>`).join("")}</div></nav>` : ""}
 <div class="dentro">${e.grupos.map((g, k) => `<section class="grupo" id="g-${k}-${ficha(g.nome)}" data-g="${esc(g.nome)}"><h3 class="t">${esc(g.nome)}</h3><ul class="itens">${g.itens.map(cartao).join("")}</ul></section>`).join("")}
 <p class="vazio" hidden>Nada com esse nome. Escreva abaixo que o mercado procura.</p>
 ${ramo.livre ? '<form class="livre"><label class="rotulo" for="livre" style="margin:0">Falta alguma coisa?</label><div><input class="campo" id="livre" maxlength="60" autocomplete="off" placeholder="Ex.: 2 kg de carvão"><button class="botao" type="submit">Incluir</button></div></form>' : ""}</div></section>`;
 
-  const gaveta = () => `<div class="barra"><button type="button" class="botao"><span class="n">${I.sacola}<span class="q" aria-live="polite"></span></span><span>${ramo.rotulos.barra}</span></button></div>
-<dialog aria-labelledby="dt"><form><div class="dcab"><h2 id="dt">${ramo.rotulos.abrir}</h2><button type="button" class="fechar" aria-label="Fechar">${I.fechar}</button></div><ul class="linhas"></ul>
-<fieldset><legend>Como prefere?</legend><div class="modos">${(ramo.modos ?? []).map((m, k) => op("modo", m, k === 0)).join("")}</div></fieldset>
+  const gaveta = () => `<div class="barra"><button type="button" class="botao"><span class="n">${I.sacola}<span class="q" aria-live="polite"></span></span><span>${rotulos.barra}</span></button></div>
+<dialog aria-labelledby="dt"><form><div class="dcab"><h2 id="dt">${rotulos.abrir}</h2><button type="button" class="fechar" aria-label="Fechar">${I.fechar}</button></div><ul class="linhas"></ul>
+<fieldset><legend>Como prefere?</legend><div class="modos">${modos.map((m, k) => op("modo", m, k === 0)).join("")}</div></fieldset>
 ${ramoId === "padaria" ? '<fieldset><legend>Para que dia?</legend><div class="dias" data-n="dia"></div></fieldset>' : ""}
 <label><span class="rotulo">Seu nome</span><input class="campo" name="quem" autocomplete="given-name" maxlength="60"></label>
 <label><span class="rotulo">Observação</span><textarea class="campo" name="obs" maxlength="300" placeholder="Endereço, ponto da carne, troco"></textarea></label>
-<a class="botao" href="${zap || tel}" target="_blank" rel="noopener">${I.zap}Enviar ${rotuloZap}</a></form></dialog>`.replace("Endereço, ponto da carne, troco", ramoId === "padaria" ? "Tema da festa, recheio, tamanho" : ramoId === "mercado" ? "Marca, peso, endereço" : "Endereço, ponto da carne, troco");
+<a class="botao" href="${zap || tel}" target="_blank" rel="noopener">${I.zap}Enviar ${rotuloZap}</a></form></dialog>`.replace("Endereço, ponto da carne, troco", ramoId === "padaria" ? "Tema da festa, recheio, tamanho" : ramoId === "mercado" ? "Marca, peso, endereço" : nao(v.entrega) ? "Ponto da carne, troco" : "Endereço, ponto da carne, troco");
 
   const HORAS = ["09:00", "10:00", "11:00", "13:30", "14:30", "15:30", "16:30", "17:30", "18:30"];
-  const agendaHtml = () => `<section class="secao" id="agenda"><div class="dentro"><h2>${ramo.rotulos.secao}</h2>${aviso}<form class="agenda"><fieldset><legend>Escolha os serviços</legend><div class="servicos">${e.grupos
+  const agendaHtml = () => `<section class="secao" id="agenda"><div class="dentro"><h2>${rotulos.secao}</h2>${aviso}<form class="agenda"><fieldset><legend>Escolha os serviços</legend><div class="servicos">${e.grupos
     .flatMap((g) => g.itens)
-    .map((it, k) => `<label class="servico"><input type="checkbox" name="servico" value="${esc(it.nome)}"${k === 0 ? " checked" : ""}><span class="img">${it.foto ? img(it.foto, false, false, "") : ""}</span><span class="t2"><strong>${esc(it.nome)}</strong><small>${esc(it.texto)}</small>${preco(it)}</span><span class="ok">${I.ok}</span></label>`)
+    .map((it, k) => `<label class="servico${it.foto ? "" : " sf"}"><input type="checkbox" name="servico" value="${esc(it.nome)}"${k === 0 ? " checked" : ""}>${it.foto ? `<span class="img">${img(it.foto, false, false, "")}</span>` : ""}<span class="t2"><strong>${esc(it.nome)}</strong><small>${esc(it.texto)}</small>${preco(it)}</span><span class="ok">${I.ok}</span></label>`)
     .join("")}</div></fieldset>
-<div class="painel passos"><fieldset><legend>Dia</legend><div class="dias" data-n="dia"></div></fieldset><fieldset><legend>Horário</legend><div class="horas">${HORAS.map((h) => op("hora", h, h === "14:30")).join("")}</div></fieldset>
+<div class="painel passos">${chegada ? '<p class="aviso">Atendimento por ordem de chegada. Diga o que quer fazer e pergunte como está a fila antes de sair de casa.</p>' : `<fieldset><legend>Dia</legend><div class="dias" data-n="dia"></div></fieldset><fieldset><legend>Horário</legend><div class="horas">${HORAS.map((h) => op("hora", h, h === "14:30")).join("")}</div></fieldset>`}
 <label><span class="rotulo">Seu nome</span><input class="campo" name="quem" autocomplete="given-name" maxlength="60"></label><p class="resumo" aria-live="polite"></p><a class="botao" href="${zap || tel}" target="_blank" rel="noopener">${I.zap}Enviar ${rotuloZap}</a></div></form></div></section>
-<div class="barra"><a class="botao" href="${zap || tel}" target="_blank" rel="noopener"><span class="n"></span><span>${ramo.rotulos.barra}</span></a></div>`;
+<div class="barra"><a class="botao" href="${zap || tel}" target="_blank" rel="noopener"><span class="n"></span><span>${rotulos.barra}</span></a></div>`;
 
   const reservaHtml = () => `<section class="secao reserva" id="reserva"><div class="dentro"><div class="img">${img(e.ambiente[0], true)}</div><div><h2>Reserve sua mesa</h2><p class="aviso">Escolha o dia e quantas pessoas vêm. O pedido abre pronto ${zap ? "no WhatsApp" : "para ligar"}, e a casa confirma com você.</p><form class="passos" style="margin-top:32px"><fieldset><legend>Dia</legend><div class="dias" data-n="rdia"></div></fieldset><fieldset><legend>Refeição</legend><div class="horas">${op("rhora", "Almoço")}${op("rhora", "Jantar", true)}</div></fieldset><fieldset><legend>Pessoas</legend><div class="horas">${[1, 2, 3, 4, 5, 6].map((n) => op("gente", n === 1 ? "1 pessoa" : `${n} pessoas`, n === 2, String(n))).join("")}${op("gente", "7 pessoas ou mais", false, "7+")}</div></fieldset><div><a class="botao" href="${zap || tel}" target="_blank" rel="noopener">${I.zap}Pedir a reserva</a></div></form></div></div></section>`;
 
@@ -197,7 +204,7 @@ ${ramoId === "padaria" ? '<fieldset><legend>Para que dia?</legend><div class="di
 <style>${css}</style>
 </head>
 <body data-zap="${zap}" data-tel="${tel}" data-msg="${esc(mensagem)}">
-<header class="topo"><div class="dentro"><a class="marca" href="#">${selo}<b>${esc(marcaCurta(nome))}</b></a><nav aria-label="Página"><a href="#${agenda ? "agenda" : "pedido"}">${agenda ? "Serviços" : ramoId === "restaurante" || ramoId === "churrasco" || ramoId === "lanches" ? "Cardápio" : "Produtos"}</a><a href="#ambiente">${agenda ? "Trabalhos" : "O lugar"}</a><a href="#onde">Onde fica</a></nav><a class="botao" href="#${agenda ? "agenda" : reserva ? "reserva" : "pedido"}">${agenda ? "Marcar" : reserva ? "Reservar" : ramoId === "padaria" ? "Encomendar" : ramoId === "mercado" ? "Montar lista" : "Pedir"}</a></div></header>
+<header class="topo"><div class="dentro"><a class="marca" href="#">${selo}<b>${esc(marcaCurta(nome))}</b></a><nav aria-label="Página"><a href="#${agenda ? "agenda" : "pedido"}">${agenda ? "Serviços" : ramoId === "restaurante" || ramoId === "churrasco" || ramoId === "lanches" ? "Cardápio" : "Produtos"}</a><a href="#ambiente">${agenda ? "Trabalhos" : "O lugar"}</a><a href="#onde">Onde fica</a></nav><a class="botao" href="#${agenda ? "agenda" : reserva ? "reserva" : "pedido"}">${chegada ? "Serviços" : agenda ? "Marcar" : reserva ? "Reservar" : ramoId === "padaria" ? "Encomendar" : ramoId === "mercado" ? "Montar lista" : "Pedir"}</a></div></header>
 <main>
 ${capaHtml}
 ${agenda ? agendaHtml() : pedidoHtml()}

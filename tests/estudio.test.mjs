@@ -64,6 +64,20 @@ test("casa que não reserva mesa fica sem reserva, com o horário", () => {
   assert.match(h, /<dt>Horário<\/dt><dd>Todos os dias, 11:30/);
 });
 
+test("barbearia por ordem de chegada não marca hora, e quem não entrega não oferece entrega", () => {
+  const b = { ...base, nome: "Barbearia Bender" };
+  assert.match(montarPagina("barbearia", b), /Marcar horário/);
+  const h = montarPagina("barbearia", { ...b, reserva: "não" }).split("<script>")[0];
+  assert.doesNotMatch(h, /Marcar|Marque|hora marcada|name="hora"|data-n="dia"/);
+  assert.match(h, /por ordem de chegada/);
+  assert.match(h, /name="servico"/);
+  const l = { ...base, nome: "Lenha Velha" };
+  assert.match(montarPagina("lanches", l), /value="Entrega"/);
+  const s = montarPagina("lanches", { ...l, entrega: "não" });
+  assert.doesNotMatch(s, /value="Entrega"|Endereço, ponto/);
+  assert.match(s, /value="Retirada" checked/);
+});
+
 test("toda foto citada existe no acervo e no disco", () => {
   for (const [r, ramo] of Object.entries(RAMOS_ESTUDIO)) for (const e of ramo.especialidades) for (const f of [...e.capas, ...e.apoio, ...e.ambiente.fotos, ...e.grupos.flatMap((g) => g.itens.map((i) => i.foto)).filter(Boolean)]) assert.ok(Object.hasOwn(FOTOS, f), `${r}/${e.id}: ${f}`);
   for (const [f, d] of Object.entries(FOTOS)) for (const a of [`${f}-p.webp`, ...(d[3] ? [`${f}.webp`] : [])]) assert.ok(existsSync(join(PUBLICO, "modelos/estudio", a)), a);
