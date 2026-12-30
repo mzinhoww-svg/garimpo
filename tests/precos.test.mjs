@@ -120,3 +120,24 @@ test("quem já ouviu o preço não muda quando o preço cheio muda", () => {
   assert.equal(lerPreco("Fica R$ 1.200", novo, s).problema, null);
 });
 test("quantidade não vira proposta de preço", () => assert.deepEqual(valoresCitados("tenho 850 clientes e 700 seguidores"), []));
+
+test("número do nome do negócio não é preço", () => {
+  const com = (nome) => ({ ...sit([]), nome });
+  const livre = (nome, t) => assert.equal(lerPreco(t, C, com(nome)).problema, null, `${nome}: ${t}`);
+  const barra = (nome, t) => assert.ok(lerPreco(t, C, com(nome)).problema, `${nome}: ${t}`);
+  livre("100 Estilo Barbers", "Oi! Montei um site para a 100 Estilo Barbers, posso mandar?");
+  livre("100 Estilo Barbers", "Oi, pessoal da 100 Estilo! Tudo bem?");
+  livre("Empório 270", "Fiz uma página para o Empório 270.");
+  livre("Empório 101 Mercearia e Conveniência", "É do Empório 101?");
+  livre("3k conveniência", "Fiz uma página para a 3k Conveniência");
+  livre("Mercado & Cia Sol 256", "Oi, Mercado & Cia Sol 256!");
+  assert.equal(lerPreco("Para a 100 Estilo Barbers sai por R$ 1.200", C, com("100 Estilo Barbers")).oferta.degrau, 0);
+  assert.ok(lerPreco("Oi, 100 Estilo Barbers!", C, sit([])).problema, "sem o nome, continua barrando");
+  barra("100 Estilo Barbers", "Para a 100 Estilo Barbers faço por 500");
+  barra("100 Estilo Barbers", "Faço por 100");
+  barra("100 Estilo Barbers", "Faço por R$ 100 estilo barbers");
+  barra("Empório 270", "Faço para o Empório 270 reais");
+  barra("Padaria 800", "Faço para a padaria 800 à vista");
+  barra("100 Reais Modas", "Fecho em 100 reais");
+  barra("100 Por Cento Pão", "Faço 100 por peça");
+});

@@ -32,6 +32,8 @@ export type SituacaoPreco = {
   propostos: number[];
   /** Fuso do cliente: as datas ditas a ele saem na hora dele. */
   fuso?: string;
+  /** Nome do negócio: o número que faz parte dele não é preço. */
+  nome?: string;
 };
 
 /** `genteEm`: última fala de uma pessoa. Só se baixa o preço de quem respondeu depois da última oferta. */
@@ -123,6 +125,26 @@ export function precosNoTexto(texto: string): PrecoNoTexto[] {
   return achados.filter((a) => a.valor !== 0);
 }
 
+const MOEDA_OU_LIGACAO = /^(?:reais|real|contos?|pilas?|pratas?|paus|mangos|mil|k|por|pra|para|com|sem|cento|vista|pix|agora|hoje)$/;
+/**
+ * Tira do texto o nome do negócio quando ele tem número ("100 Luxo Barbers", "Armazém 270"), inteiro
+ * ou só o começo. O número sozinho continua sendo lido como preço, e também o que vem colado em dinheiro.
+ */
+export function semONome(texto: string, nome: string | undefined, c: ConfigPrecos): string {
+  const p = normalizar(nome ?? "").match(/[a-z0-9]+/g) ?? [];
+  let t = normalizar(texto);
+  for (let n = p.length; n >= 2; n--) {
+    const parte = p.slice(0, n);
+    const fim = parte[n - 1];
+    if (!parte.some((x) => /\d/.test(x))) break;
+    if ((fim.length < 3 && !/\d/.test(fim)) || parte.some((x) => MOEDA_OU_LIGACAO.test(x))) continue;
+    // "Padaria 800": o fim do nome pode ser um preço da escada. Na dúvida é preço.
+    if (/^\d+$/.test(fim) && Number(fim) * 100 >= c.degraus.at(-1)!.valor && Number(fim) * 100 <= c.degraus[0].valor) continue;
+    t = t.replace(new RegExp(String.raw`(?<![\w$.,]|\$ )${parte.join("[^a-z0-9$%]+")}(?![\w%]|[.,]\d|\s*(?:%|reais|real|contos?|pilas?|pratas?|paus|mangos|mil|k|por cento)(?!\w))`, "g"), " nome ");
+  }
+  return t;
+}
+
 const dias = "segunda|terca|quarta|quinta|sexta|sabado|domingo";
 /** Fim de prazo dito num texto que cita preço. As datas verdadeiras saem do texto antes desta conferência. */
 const VALIDADE = new RegExp(String.raw`\bate (?:as |o |a |esta |essa |este |dia |o dia |no maximo )*(?:hoje|amanha|depois de amanha|${dias}|meia.?noite|meio.?dia|fim d[aeo]|final d[aeo]|\d{1,2}(?:h|:\d\d|/\d{1,2}| de ))|\bso (?:hoje|amanha)\b|\b(?:val(?:e|ido|ida)|por) (?:so |mais |por |somente )*\d{1,2} ?(?:h|horas|dias)\b`);
@@ -171,7 +193,7 @@ export function lerPreco(texto: string, c: ConfigPrecos, s: SituacaoPreco, degra
   const vez = degrau !== undefined && degrau === s.feito + 1 && c.degraus[degrau] ? { degrau, ...c.degraus[degrau] } : degrau === undefined ? s.proximo : null;
   const propostos = degrau === undefined ? s.propostos : [];
   const podem = new Set([s.cheio, s.vigente.valor, ...(vez ? [vez.valor] : []), ...propostos]);
-  const citados = precosNoTexto(texto);
+  const citados = precosNoTexto(semONome(texto, s.nome, c));
   const errado = citados.find((p) => p.valor === null || !podem.has(p.valor));
   if (errado) return { problema: errado.trecho, oferta: null };
   const prazo = prazoInventado(texto, c.prazoDias, citados.length > 0, [s.vigente.validaAte, ...prazos], s.fuso);
