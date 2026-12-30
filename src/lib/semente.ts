@@ -2,6 +2,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { LISTA_INICIAL } from "@/lib/lista-negra";
+import { MODELOS_ESTUDIO } from "@/lib/estudio/pagina";
 import { MODELO_EXEMPLO } from "@/lib/modelos";
 import { MODELOS_PRONTOS } from "@/lib/modelos-prontos";
 import { sincronizarPasta } from "@/lib/skills";
@@ -23,7 +24,7 @@ export async function semear() {
 }
 
 /**
- * Põe os modelos prontos (clínica, editorial, bento) uma vez só, inclusive em
+ * Põe os modelos prontos (clínica, editorial, bento e os do Estúdio) uma vez só, inclusive em
  * quem atualizou. Se a pessoa apagar um, ele não volta.
  */
 export async function garantirModelosProntos() {
@@ -31,7 +32,7 @@ export async function garantirModelosProntos() {
   const feitos: string[] = marca ? JSON.parse(marca.valor) : [];
   // Quem já tinha os prontos sem exemplo próprio ganha o nome do nicho e os dados de exemplo.
   for (const m of MODELOS_PRONTOS) await db.modelo.updateMany({ where: { slug: m.slug, exemplo: "{}" }, data: { exemplo: JSON.stringify(m.exemplo), nome: m.nome } });
-  const faltam = MODELOS_PRONTOS.filter((m) => !feitos.includes(m.slug));
+  const faltam = [...MODELOS_ESTUDIO, ...MODELOS_PRONTOS].filter((m) => !feitos.includes(m.slug));
   if (!faltam.length) return;
   for (const m of faltam) {
     if (!(await db.modelo.findUnique({ where: { slug: m.slug } }))) await db.modelo.create({ data: { nome: m.nome, slug: m.slug, html: m.html, exemplo: JSON.stringify(m.exemplo) } });
