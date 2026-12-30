@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diaDeRetomar, pareceAutomatica, pedidoExplicito, podeContornar, respostaAutomatica, robosNaoReconhecidos } from "../src/lib/regras.ts";
+import { diaDeRetomar, faltaInsistir, pareceAutomatica, pedidoExplicito, podeContornar, respostaAutomatica, robosNaoReconhecidos } from "../src/lib/regras.ts";
 import { chaveNumero, formasDeParear } from "../src/lib/telefone.ts";
 
 const casos = {
@@ -63,10 +63,15 @@ test("contornar o robô: no máximo 3 tentativas, e para quando ele repete o mes
   assert.equal(podeContornar([robo("d"), ia, robo("c"), ia, robo("b"), ia, robo("a"), abertura]), false);
   assert.equal(podeContornar([robo("d"), ia, gente, ia, ia, ia, abertura]), true, "conversa com gente zera a conta");
   const recado = { nossa: true, automatica: false, porIa: false, texto: "Volto a falar em janeiro" };
-  assert.equal(podeContornar([robo("Digite 1 ou 2"), recado, robo("Em recesso"), abertura]), false, "outro já assumiu a conversa");
+  const dono = { ...recado, dono: true };
+  assert.equal(podeContornar([robo("Diga o que precisa"), recado, robo("Digite 1 ou 2"), abertura]), true, "agente que só passou pelo robô não assumiu");
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), recado, gente, abertura]), false, "agente respondeu a uma pessoa");
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), dono, robo("Em recesso"), abertura]), false, "o dono está na conversa");
+  assert.equal(podeContornar([robo("Digite 1 ou 2"), { ...abertura, dono: true }]), true, "a abertura do dono não é assumir");
   assert.equal(podeContornar([robo("Em recesso"), { ...robo("Em recesso"), automatica: false }, recado, robo("Em recesso"), abertura]), false, "aviso antigo gravado como gente");
   assert.equal(podeContornar([robo("Em recesso"), ia, robo("Em recesso"), abertura], true), true, "no dia marcado, o aviso repetido não impede");
   assert.equal(podeContornar([ia, ia, ia, robo("Em recesso"), abertura], true), false);
+  assert.deepEqual([[robo("a"), abertura], [ia, robo("a"), abertura], [ia, ia, robo("a"), abertura], [ia, robo("a"), gente, abertura], [abertura]].map(faltaInsistir), [true, true, false, false, false]);
 });
 
 test("dia de retomar: de manhã, em dia útil, nunca hoje, no passado ou longe demais", () => {
