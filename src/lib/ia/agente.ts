@@ -15,7 +15,9 @@ import { moverEtapa, registrarEvento } from "@/lib/negocios";
 import { precoDoNegocio } from "@/lib/precos";
 import { diaEHora, OBJECOES, precoParaIa, precosNoTexto, reais, validadeDe } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
-import { diaDeRetomar, FUSO, fusoDe, inicioDoDia, podeContornar, RETOMAR_ATE_DIAS } from "@/lib/regras";
+import { diaDeRetomar, FUSO, fusoDe, inicioDoDia, faltaInsistir, podeContornar, RETOMAR_ATE_DIAS } from "@/lib/regras";
+import { ramoDe, vaga } from "@/lib/regua-regras";
+import { temSiteProprio } from "@/lib/site";
 import { vozLigada } from "@/lib/voz";
 import { lerAgente } from "@/lib/ia/config";
 
@@ -46,7 +48,7 @@ type Decisao = {
 };
 /** aviso: chegou uma resposta automática. retomada: chegou a hora marcada de voltar a falar (com robô ou com gente). */
 type Robo = "aviso" | "retomada";
-type Opcoes = { eventoId?: string; veioDeAudio?: boolean; forcarRascunho?: boolean; instrucao?: string; robo?: Robo };
+type Opcoes = { eventoId?: string; veioDeAudio?: boolean; forcarRascunho?: boolean; instrucao?: string; robo?: Robo; /** Nova tentativa que o sistema marcou ao receber o robô: pode ser trocada por uma mais cedo. */ insistirEm?: Date | null };
 
 /** Travas que passam com o tempo: a tentativa fica para depois, sem gastar a IA. */
 const PASSAGEIRAS: Bloqueio[] = ["pausado", "fora_do_horario", "limite_diario", "desconectado", "sem_provedor"];
@@ -64,10 +66,12 @@ export function agendarResposta(negocioId: string, eventoId: string, veioDeAudio
     const ligada = cfg.modo !== "desligado" && (await iaLigada());
     if (!ligada && robo) return;
     if (!ligada) return avisarDono(negocioId, "ia_desligada", "Respondeu, e a IA está desligada. Responda você.");
+    // Marcada antes da espera: se o app reiniciar no meio, ou a IA preferir esperar, a conversa não morre no robô.
+    const insistirEm = robo ? await marcarInsistencia(negocioId) : null;
     const { lerTravas } = await import("@/lib/travas");
     const seg = (await lerTravas()).iaAtraso.ligado ? cfg.atrasoMinSeg + Math.random() * Math.max(0, cfg.atrasoMaxSeg - cfg.atrasoMinSeg) : 3;
     await dorme(seg * 1000);
-    await responderAgora(negocioId, { eventoId, veioDeAudio, robo: robo ? "aviso" : undefined }).catch(async (e) => {
+    await responderAgora(negocioId, { eventoId, veioDeAudio, robo: robo ? "aviso" : undefined, insistirEm }).catch(async (e) => {
       console.error("[ia]", e instanceof Error ? e.message : e);
       await avisarDono(negocioId, "ia_parou", "A IA falhou ao responder. Responda você.");
     });
@@ -77,6 +81,25 @@ export function agendarResposta(negocioId: string, eventoId: string, veioDeAudio
   } catch {
     void tarefa();
   }
+}
+
+const falasDe = (eventos: { tipo: string; automatica: boolean; porIa: boolean; agente: string; texto: string }[]) =>
+  eventos.filter((e) => e.tipo !== "NOTA").map((e) => ({ nossa: e.tipo === "MENSAGEM_ENVIADA", automatica: e.automatica, porIa: e.porIa, regua: e.agente === "REGUA", dono: e.agente === "VOCE", texto: e.texto }));
+
+/** Só o robô falou: marca mais uma tentativa para o próximo dia útil, na faixa de horário do ramo. Uma volta já marcada não muda. */
+async function marcarInsistencia(negocioId: string): Promise<Date | null> {
+  const cfg = await lerAgente();
+  if (cfg.modo !== "automatico") return null;
+  const n = await db.negocio.findUnique({
+    where: { id: negocioId },
+    select: { nome: true, categoria: true, cidade: true, whatsapp: true, site: true, retomarEm: true, regua: { select: { estado: true } }, eventos: { where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "desc" }, take: 40 } },
+  });
+  // Com a régua pausada por alguém (recesso, por exemplo) ou com site próprio, não se insiste.
+  if (!n || n.retomarEm || n.regua?.estado === "PAUSADA" || temSiteProprio(n.site) || !faltaInsistir(falasDe(n.eventos))) return null;
+  const { lerExtras } = await import("@/lib/travas");
+  const em = vaga(new Date(), 1, ramoDe(n.categoria, n.nome), (await lerExtras()).horario, negocioId, fusoDe(n));
+  const r = await db.negocio.updateMany({ where: { id: negocioId, retomarEm: null, conversaPausada: false, etapa: { notIn: ["FECHADO", "DESCARTADO"] } }, data: { retomarEm: em } });
+  return r.count ? em : null;
 }
 
 export type ResultadoIa = { feito: "enviada" | "rascunho" | "aguardar" | "humano" | "ignorado" | "adiado"; mensagem: string; texto?: string; eventoId?: string };
@@ -133,14 +156,14 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     // Chegou outra mensagem (ou alguém respondeu) durante a espera: a vez é de outro job.
     if (o.eventoId && ultima?.id !== o.eventoId) return { feito: "ignorado", mensagem: "A conversa andou durante a espera." };
     if (o.robo) {
-      const falas = n.eventos.filter((e) => e.tipo !== "NOTA").map((e) => ({ nossa: e.tipo === "MENSAGEM_ENVIADA", automatica: e.automatica, porIa: e.porIa, regua: e.agente === "REGUA", texto: e.texto }));
+      const falas = falasDe(n.eventos);
       if (!combinada && !podeContornar(falas, o.robo === "retomada")) {
         // Com a volta marcada, o robô repetir o aviso é esperado: é só aguardar o dia.
         if (o.robo === "aviso" && n.retomarEm) return { feito: "aguardar", mensagem: "Volta já marcada." };
         return desistirDoRobo(negocioId, n.eventos);
       }
       const s = await situacaoEnvio(negocioId);
-      if (!s.pode && cfg.modo === "automatico") return s.motivo && PASSAGEIRAS.includes(s.motivo) ? adiar(negocioId, o.robo, s.mensagem) : { feito: "ignorado", mensagem: s.mensagem ?? "Não dá para enviar." };
+      if (!s.pode && cfg.modo === "automatico") return s.motivo && PASSAGEIRAS.includes(s.motivo) ? adiar(negocioId, o, s.mensagem) : { feito: "ignorado", mensagem: s.mensagem ?? "Não dá para enviar." };
     } else if (ultima?.tipo !== "RESPOSTA_RECEBIDA" || ultima.automatica) return { feito: "ignorado", mensagem: "Nada humano para responder." };
     const [hojeConversa, hojeTotal] = await Promise.all([
       db.evento.count({ where: { negocioId, porIa: true, tipo: "MENSAGEM_ENVIADA", criadoEm: { gte: inicioDoDia() } } }),
@@ -148,7 +171,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     ]);
     const { lerTravas } = await import("@/lib/travas");
     const tv = await lerTravas();
-    if (o.robo && ((tv.iaPorConversa.ligado && hojeConversa >= cfg.limitePorConversa) || (tv.iaPorDia.ligado && hojeTotal >= cfg.limiteDia))) return adiar(negocioId, o.robo, "Limite da IA por hoje.");
+    if (o.robo && ((tv.iaPorConversa.ligado && hojeConversa >= cfg.limitePorConversa) || (tv.iaPorDia.ligado && hojeTotal >= cfg.limiteDia))) return adiar(negocioId, o, "Limite da IA por hoje.");
     if (tv.iaPorConversa.ligado && hojeConversa >= cfg.limitePorConversa) return nota(negocioId, `IA parou: ${cfg.limitePorConversa} mensagens hoje nesta conversa. Assuma daqui.`);
     if (tv.iaPorDia.ligado && hojeTotal >= cfg.limiteDia) return nota(negocioId, `IA parou: limite de ${cfg.limiteDia} mensagens por dia.`);
   }
@@ -199,7 +222,7 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
       r = await chamarIa({ sistema, mensagens: [{ papel: "usuario", texto: pedido }], maxTokens: 900, uso: { tipo: o.forcarRascunho ? (o.instrucao ? "ia_escreve" : "sugestao") : "resposta", negocioId } });
     } catch (e) {
       if (o.forcarRascunho) throw e;
-      if (o.robo) return adiar(negocioId, o.robo, `IA não respondeu: ${e instanceof ErroIa ? e.message : e}`);
+      if (o.robo) return adiar(negocioId, o, `IA não respondeu: ${e instanceof ErroIa ? e.message : e}`);
       return nota(negocioId, `IA não respondeu: ${e instanceof ErroIa ? e.message : e}`);
     }
     tokens += r.tokensEntrada + r.tokensSaida;
@@ -306,11 +329,12 @@ async function responder(negocioId: string, o: Opcoes): Promise<ResultadoIa> {
     try {
       const env = await enviarMensagem(negocioId, texto, { agente: "IA", agenteNome: `IA · ${r.modelo}` }, { porIa: true, tokens, emAudio, objecao });
       if (d.acao === "encerrar") await encerrar(negocioId, n, d);
+      else if (o.robo && !combinada) await depoisDoRobo(negocioId, o, n.retomarEm);
       return { feito: "enviada", mensagem: "Enviada pela IA.", texto, eventoId: env.eventoId };
     } catch (e) {
       // Pediu para parar enquanto a IA escrevia, ou o envio pode ter saído: nada de rascunho para repetir.
       if (e instanceof EnvioBloqueado && ["pediu_parar", "conversa_parada", "envio_incerto"].includes(e.motivo)) return { feito: "ignorado", mensagem: e.message };
-      if (o.robo && e instanceof EnvioBloqueado && PASSAGEIRAS.includes(e.motivo)) return adiar(negocioId, o.robo, e.message);
+      if (o.robo && e instanceof EnvioBloqueado && PASSAGEIRAS.includes(e.motivo)) return adiar(negocioId, o, e.message);
       if (e instanceof EnvioBloqueado && d.acao === "encerrar") return encerrar(negocioId, n, d);
       if (e instanceof EnvioBloqueado) return rascunho(negocioId, texto, tokens, `Não saiu: ${e.message}`, objecao);
       throw e;
@@ -339,9 +363,16 @@ async function esperar(negocioId: string, motivo: string): Promise<ResultadoIa> 
 }
 
 /** Tenta de novo daqui a pouco. Na retomada a reserva já é essa nova hora; uma data já marcada não muda. */
-async function adiar(negocioId: string, robo: Robo, motivo = "Agora não dá para enviar."): Promise<ResultadoIa> {
-  if (robo === "aviso") await db.negocio.updateMany({ where: { id: negocioId, retomarEm: null }, data: { retomarEm: new Date(Date.now() + ADIAR_MS) } });
+async function adiar(negocioId: string, o: Opcoes, motivo = "Agora não dá para enviar."): Promise<ResultadoIa> {
+  if (o.robo === "aviso") await db.negocio.updateMany({ where: { id: negocioId, OR: [{ retomarEm: null }, ...(o.insistirEm ? [{ retomarEm: o.insistirEm }] : [])] }, data: { retomarEm: new Date(Date.now() + ADIAR_MS) } });
   return { feito: "adiado", mensagem: motivo };
+}
+
+/** A IA falou com o robô: se foi a última tentativa, tira a que estava marcada; se não, marca a próxima. */
+async function depoisDoRobo(negocioId: string, o: Opcoes, reserva: Date | null) {
+  const usada = o.insistirEm ?? (o.robo === "retomada" ? reserva : null);
+  if (usada) await db.negocio.updateMany({ where: { id: negocioId, retomarEm: usada }, data: { retomarEm: null } });
+  await marcarInsistencia(negocioId);
 }
 
 const DESISTIU = "Só respondeu o atendimento automático. A IA parou de tentar por aqui.";
@@ -357,9 +388,13 @@ function regrasDoRobo(robo: Robo, fuso: string) {
 
 AGORA QUEM RESPONDEU FOI UM ATENDIMENTO AUTOMÁTICO, NÃO UMA PESSOA (isto vale acima do resto)
 Hoje é ${hojeEm(fuso)}. Seu objetivo é só um: que uma pessoa leia a conversa. Não venda, não mande diagnóstico e não responda ao texto do robô como se fosse gente.
-${robo === "retomada" ? 'Chegou o dia marcado para voltar a falar. Escreva uma mensagem curta que retome o assunto da nossa primeira mensagem, sem cobrar resposta. Se um menu ainda espera uma opção, responda ao menu.\n' : ""}- Menu com opções: use acao "responder" e mande só o número ou a palavra da opção que leva a uma pessoa ou a outros assuntos. Se nenhuma serve, deixe um recado curto.
+${robo === "retomada" ? 'Chegou a hora de voltar a falar, e a última mensagem do robô pode ser antiga. Escreva uma mensagem curta que retome o assunto da nossa primeira mensagem com outras palavras, sem repetir recado já dado e sem cobrar resposta, e termine com uma pergunta fácil. Se um menu ainda espera uma opção, responda ao menu.\n' : ""}- Menu com opções: use acao "responder" e mande só o número ou a palavra da opção que leva a uma pessoa ou a outros assuntos. Se nenhuma serve, deixe um recado curto.
 - Ausência ou fora do horário, sem data de volta: deixe um recado curto dizendo o assunto e que aguarda quando a equipe voltar.
 - Recesso ou férias com data: use acao "retomar", com "em" no primeiro dia de atendimento (AAAA-MM-DD). Em "mensagem", deixe um recado curto que diga que você volta a falar nessa data.
+- Botões ("[botões do atendimento automático]"): responda com o texto exato de um deles, sem número e sem mais nada.
+- Robô de pedidos (oferece cardápio, link de pedido, Pix ou cupom, ou diz que não entendeu) sem opção que sirva: se ainda não tentamos, mande só "Falar com atendente".
+- O robô pediu para dizer em poucas palavras o que você precisa: uma frase só, dizendo que montamos um exemplo de site para a casa e queremos mostrar ao responsável.
+- Só uma saudação ("agradece seu contato", "como podemos ajudar?"): diga em uma frase, concreto, que montamos um exemplo de site para a casa, e pergunte quem cuida disso.
 - O robô avisou que alguém já vai atender, pediu para esperar ou só agradeceu: acao "aguardar".
 - Nunca use contato de urgência ou plantão, nunca finja ser cliente ou paciente, nunca escolha marcar consulta, e nunca informe CPF, e-mail ou outro dado que não esteja nas instruções.
 {"acao":"retomar","em":"AAAA-MM-DD","mensagem":"recado curto"}`;

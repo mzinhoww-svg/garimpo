@@ -91,7 +91,7 @@ export default async function PaginaTravas() {
             <textarea name="numeros" rows={3} className="campo num text-[14px]" defaultValue={t.modoTeste.numeros.join("\n")} />
           </Campo>
         </Cartao>
-        <Cartao id="limiteDia" ligado={t.limiteDia.ligado} icone="relogio" titulo="Limite por dia" texto="Contatos novos e retomadas por dia, somando agentes, régua e IA. Responder a quem escreveu não conta." agora={`${hoje} de ${t.limiteDia.valor} hoje.`}>
+        <Cartao id="limiteDia" ligado={t.limiteDia.ligado} icone="relogio" titulo="Limite por dia" texto="Contatos novos e retomadas por dia, somando agentes, régua e IA. Responder a quem escreveu, ou ao robô de atendimento que acabou de responder, não conta." agora={`${hoje} de ${t.limiteDia.valor} hoje.`}>
           <Campo rotulo="Mensagens por dia">
             <input name="valor" type="number" min={1} max={1000} defaultValue={t.limiteDia.valor} className="campo num" />
           </Campo>

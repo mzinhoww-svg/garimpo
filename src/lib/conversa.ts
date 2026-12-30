@@ -84,6 +84,18 @@ async function esperaResposta(negocioId: string, c: Cliente) {
   return u?.tipo === "RESPOSTA_RECEBIDA";
 }
 
+/** Um robô segue a conversa por minutos; e nem ele merece mais do que isto num dia. */
+const JANELA_ROBO_MS = 30 * 60_000;
+const RESPOSTAS_AO_ROBO_DIA = 5;
+
+/** O atendimento automático acabou de responder à nossa mensagem: seguir por ele é continuar a conversa, não um contato novo. */
+async function respondeAoRobo(negocioId: string, c: Cliente) {
+  const u = await c.evento.findFirst({ where: { negocioId, tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "desc" }, select: { tipo: true, automatica: true, criadoEm: true } });
+  if (u?.tipo !== "RESPOSTA_RECEBIDA" || !u.automatica || Date.now() - u.criadoEm.getTime() > JANELA_ROBO_MS) return false;
+  const nossas = await c.evento.count({ where: { negocioId, tipo: "MENSAGEM_ENVIADA", criadoEm: { gte: new Date(Date.now() - 86_400_000) } } });
+  return nossas > 0 && nossas <= RESPOSTAS_AO_ROBO_DIA;
+}
+
 async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = db, retomada = false): Promise<EnvioBloqueado | null> {
   const { lerExtras } = await import("@/lib/travas");
   const cfg = await configConversa(c);
@@ -103,7 +115,7 @@ async function travas(n: Alvo, primeira: boolean, manual: boolean, c: Cliente = 
     if (aberto?.status === "PENDENTE" && Date.now() - aberto.criadoEm.getTime() < RESERVA_VENCE_MS) return new EnvioBloqueado("envio_em_andamento", "Já há uma mensagem saindo para este negócio.");
     if (aberto && !manual) return new EnvioBloqueado("envio_incerto", "Um envio anterior ficou sem confirmação e pode ter saído. Confira no celular; se não saiu, envie pelo painel.");
   }
-  if (!livre && (t.limiteDia || retomada) && (await enviosDeHoje(c)) >= cfg.limiteDia) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
+  if (!livre && (t.limiteDia || retomada) && (await enviosDeHoje(c)) >= cfg.limiteDia && (retomada || !(await respondeAoRobo(n.id, c)))) return new EnvioBloqueado("limite_diario", `Limite de ${cfg.limiteDia} envios por dia atingido.`);
   if (primeira && !livre) {
     const r = await configRegua(c);
     const cabem = Math.max(1, Math.floor((cfg.limiteDia * r.novosPct) / 100));
@@ -153,7 +165,7 @@ async function reservar(negocioId: string, manual: boolean, retomada = false, co
       const p = preco && (await conferirPreco(negocioId, preco.texto, preco.degrau, tx, preco.validaAte));
       if (p?.erro) return new EnvioBloqueado("preco", p.erro);
       if (p && (p.oferta?.degrau ?? null) !== preco!.esperado) return new EnvioBloqueado("conversa_andou", "O preço deste negócio mudou antes do envio.");
-      const resposta = !retomada && (await esperaResposta(negocioId, tx));
+      const resposta = !retomada && ((await esperaResposta(negocioId, tx)) || (await respondeAoRobo(negocioId, tx)));
       if (primeira && !manual && !resposta) {
         const { lerExtras } = await import("@/lib/travas");
         if ((await lerExtras(tx)).espacamento) {

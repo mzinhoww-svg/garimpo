@@ -45,6 +45,8 @@ function avisoDeRecesso(t: string): boolean {
 
 export function pareceAutomatica(corpo: string): boolean {
   const t = normalizar(corpo);
+  // Botões e listas só saem de um atendimento automático (servicos/whatsapp/src/texto.ts).
+  if (t.includes("[botoes do atendimento automatico]")) return true;
   const linkAgenda = /(?:https?:\/\/|www\.)\S*(?:topagenda|booksy|trinks|vagaro|agenda(?:click|pro)?|salao99|avec)\S*/i.test(corpo);
   const horario =
     /\b(?:seg(?:unda)?(?:\s*(?:a|ate|-)\s*sex(?:ta)?)?|sab(?:ado)?|dom(?:ingo)?)\b[^\n]{0,45}\b\d{1,2}(?::\d{2})?\s*(?:h|:|-|as)\s*\d{0,2}/.test(t) &&
@@ -104,13 +106,20 @@ export function robosNaoReconhecidos(falas: { id: string; nossa: boolean; texto:
 /** Quantas vezes a IA tenta passar do robô antes de desistir (conta desde a última resposta de gente). */
 export const TENTATIVAS_ROBO = 3;
 
-/** regua: saiu pela régua de comunicação, então não é alguém assumindo a conversa. */
-type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string; regua?: boolean };
+/** Sem ninguém do outro lado, a IA insiste sozinha uma vez, no dia seguinte. Depois disso, é com a régua. */
+export const INSISTIR_ATE = 2;
+
+/** regua: saiu pela régua de comunicação, então não é alguém assumindo a conversa. dono: ele mesmo escreveu, no painel ou no celular. */
+type Fala = { nossa: boolean; automatica: boolean; porIa: boolean; texto: string; regua?: boolean; dono?: boolean };
+
+/** Falta insistir? Só com robô do outro lado, e enquanto a IA falou menos de INSISTIR_ATE vezes com ele. `falas` vem da mais nova para a mais antiga. */
+export const faltaInsistir = (falas: Fala[]) => falas.some((f) => !f.nossa) && falas.every((f) => f.nossa || f.automatica) && falas.filter((f) => f.nossa && f.porIa).length < INSISTIR_ATE;
 
 /**
  * A conversa com o robô ainda tem saída? `falas` vem da mais nova para a mais antiga.
  * `retomada`: chegou o dia marcado, então o aviso repetido de antes não conta.
- * Fica de fora se outra pessoa ou agente já respondeu nesta conversa: quem assumiu continua.
+ * Fica de fora se o dono já respondeu nesta conversa, ou um agente depois de uma pessoa: quem assumiu continua.
+ * Um agente que só passou pelo robô não assumiu nada: a IA segue de onde ele parou.
  * Para no limite de tentativas, ou quando o robô repete, depois de uma mensagem nossa, o que já tinha dito.
  */
 export function podeContornar(falas: Fala[], retomada = false): boolean {
@@ -119,8 +128,7 @@ export function podeContornar(falas: Fala[], retomada = false): boolean {
   const trecho = desdeGente < 0 ? falas : falas.slice(0, desdeGente);
   if (trecho.filter((f) => f.nossa && f.porIa).length >= TENTATIVAS_ROBO) return false;
   if (retomada) return true;
-  const assumiu = falas.findIndex((f) => f.nossa && !f.porIa && !f.regua);
-  if (assumiu >= 0 && falas.slice(assumiu + 1).some((f) => !f.nossa)) return false;
+  if (falas.some((f, i) => f.nossa && !f.porIa && !f.regua && falas.slice(i + 1).some((x) => !x.nossa && (f.dono || !x.automatica)))) return false;
   const ultima = falas.find((f) => !f.nossa);
   const nossa = falas.findIndex((f) => f.nossa);
   if (!ultima || nossa < 0 || falas.indexOf(ultima) > nossa) return true;

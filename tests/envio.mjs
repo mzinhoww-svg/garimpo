@@ -335,6 +335,59 @@ try {
     assert.equal(para(n).length, 2, "respondeu de novo ao mesmo menu");
     assert.equal(avisos().length, antes, "robô não é motivo para chamar o dono");
   });
+  await prova("robô sem ninguém: a IA volta sozinha no dia seguinte, uma vez", async () => {
+    resposta = { acao: "responder", mensagem: "Montei um exemplo de site. Quem cuida disso?" };
+    const n = await contatado();
+    await chega(n.whatsapp, "A loja agradece seu contato. Como podemos ajudar?");
+    assert.ok(await ate(() => para(n).length === 2), "não respondeu ao robô");
+    await dorme(1500);
+    const em = new Date((await ficha(n)).retomarEm);
+    assert.ok(em > new Date(Date.now() + 3 * 3_600_000), `não marcou a nova tentativa: ${em}`);
+    resposta = { acao: "responder", mensagem: "Consegue passar para quem cuida?" };
+    venceu(n);
+    assert.ok(await ate(() => para(n).length === 3), "não insistiu");
+    await dorme(2500);
+    assert.equal((await ficha(n)).retomarEm, null, "insistiria mais de uma vez");
+  });
+  await prova("a IA preferiu esperar o robô: a nova tentativa fica marcada; régua pausada não insiste", async () => {
+    resposta = { acao: "aguardar", nota: "ordem de chegada" };
+    const [n, pausado] = [await contatado(), await contatado()];
+    db.prepare("insert into Regua(id,negocioId,estado,atualizadoEm) values(?,?,'PAUSADA',?)").run(`r${pausado.id}`, pausado.id, noBanco(0));
+    for (const x of [n, pausado]) await chega(x.whatsapp, "Aqui é a secretária virtual. Responderemos por ordem de chegada.");
+    await dorme(4500);
+    assert.ok((await ficha(n)).retomarEm);
+    assert.equal((await ficha(pausado)).retomarEm, null);
+    // Uma pessoa apareceu: a nova tentativa sai.
+    db.prepare("update Evento set criadoEm=? where negocioId=? and tipo='MENSAGEM_ENVIADA'").run(noBanco(60_000), n.id);
+    await chega(n.whatsapp, "oi, sou a dona, pode falar");
+    assert.equal((await ficha(n)).retomarEm, null);
+  });
+  await prova("limite do dia cheio: a IA segue pelo robô que acabou de responder, mas não insiste nem abre contato novo", async () => {
+    resposta = { acao: "responder", mensagem: "Falar com atendente" };
+    const n = await contatado();
+    await api("PUT", "/travas", { id: "limiteDia", valor: 1 });
+    try {
+      await chega(n.whatsapp, "Fiquei em dúvida.\n[botões do atendimento automático]\n- Ver cardápio\n- Falar com atendente");
+      assert.ok(await ate(() => para(n).length === 2), "o limite segurou a resposta ao robô");
+      assert.equal((await enviar(await novo())).erro, "limite_diario");
+      await dorme(1500);
+      venceu(n);
+      await dorme(3500);
+      assert.equal(para(n).length, 2, "insistiu além do limite");
+    } finally {
+      await api("PUT", "/travas", { id: "limiteDia", valor: 500 });
+    }
+  });
+  await prova("agente passou pelo robô: a IA continua de onde ele parou", async () => {
+    resposta = { acao: "aguardar" };
+    const n = await contatado();
+    await chega(n.whatsapp, "Não entendi. Digite 1 para cardápio ou 2 para opinião.");
+    await dorme(4500);
+    assert.equal((await api("POST", "/conversas/enviar", { negocioId: n.id, texto: "Falar com atendente" })).status, 200);
+    resposta = { acao: "responder", mensagem: "Montei um exemplo de site para a casa." };
+    await chega(n.whatsapp, "Me diz em poucas palavras o que você precisa. Assistente virtual da casa.");
+    assert.ok(await ate(() => para(n).length === 3), "parou depois do agente");
+  });
   await prova("robô que muda o texto toda vez: no máximo 3 tentativas", async () => {
     const n = await contatado();
     for (const parte of ["vendas", "compras", "entregas", "trocas", "cursos"]) {
@@ -397,7 +450,7 @@ try {
     assert.ok((await ficha(robo)).retomarEm, "perdeu a volta");
     assert.equal((await ficha(gente)).retomarEm, null);
   });
-  await prova("conversa que outro assumiu: aviso repetido é automático, sem resposta da IA nem volta marcada", async () => {
+  await prova("conversa que outro assumiu: aviso repetido é automático, sem resposta da IA", async () => {
     resposta = { acao: "retomar", em: daqui(12), mensagem: "Volto depois." };
     const FERIAS = "Oi! Estou de férias e volto a ler as mensagens em janeiro, obrigada pela paciência de todos.";
     const n = await contatado();
@@ -413,7 +466,6 @@ try {
     const r = await api("GET", `/negocios/${n.id}`);
     assert.deepEqual(r.conversa.filter((c) => c.de === "eles").map((c) => c.automatica), [true, true]);
     assert.equal(r.negocio.etapa, "CONTATADO");
-    assert.equal(r.negocio.retomarEm, null);
     assert.equal(para(n).length, 2);
   });
   await prova("quem respondeu, parou ou foi descartado não é retomado", async () => {

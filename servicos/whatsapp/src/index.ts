@@ -12,6 +12,7 @@
  * telefone resolvido pelo remoteJidAlt ou pelo mapa LID→PN do Baileys.
  */
 import "./log-seguro.ts";
+import { semEnvelope, textoDa, tiposIgnorados } from "./texto.ts";
 
 import http from "node:http";
 import path from "node:path";
@@ -229,24 +230,6 @@ async function desconectar() {
 // Mensagens que chegam → Garimpo
 // ---------------------------------------------------------------------------
 
-function textoDa(m: WAMessage): { texto: string; tipo: string } | null {
-  const c = m.message;
-  if (!c) return null;
-  const msg = c.ephemeralMessage?.message ?? c.viewOnceMessage?.message ?? c.viewOnceMessageV2?.message ?? c;
-  if (msg.conversation) return { texto: msg.conversation, tipo: "texto" };
-  if (msg.extendedTextMessage?.text) return { texto: msg.extendedTextMessage.text, tipo: "texto" };
-  if (msg.imageMessage) return { texto: msg.imageMessage.caption || "[imagem]", tipo: "imagem" };
-  if (msg.videoMessage) return { texto: msg.videoMessage.caption || "[vídeo]", tipo: "video" };
-  if (msg.audioMessage) return { texto: "[áudio]", tipo: "audio" };
-  if (msg.documentMessage) return { texto: msg.documentMessage.caption || `[documento${msg.documentMessage.fileName ? `: ${msg.documentMessage.fileName}` : ""}]`, tipo: "documento" };
-  if (msg.stickerMessage) return { texto: "[figurinha]", tipo: "figurinha" };
-  if (msg.contactMessage) return { texto: "[contato]", tipo: "contato" };
-  if (msg.locationMessage) return { texto: "[localização]", tipo: "localizacao" };
-  if (msg.buttonsResponseMessage?.selectedDisplayText) return { texto: msg.buttonsResponseMessage.selectedDisplayText, tipo: "texto" };
-  if (msg.listResponseMessage?.title) return { texto: msg.listResponseMessage.title, tipo: "texto" };
-  return null;
-}
-
 /** Telefone (só dígitos, com 55) de quem está do outro lado. Conversa por @lid usa o PN alternativo. */
 async function telefoneDo(s: WASocket, m: WAMessage): Promise<string | null> {
   const jid = m.key.remoteJid ?? "";
@@ -267,15 +250,18 @@ async function repassar(s: WASocket, m: WAMessage) {
   if (isJidGroup(jid) || isJidBroadcast(jid) || isJidStatusBroadcast(jid) || isJidNewsletter(jid)) return;
   if (m.key.fromMe && enviados.has(id)) return;
   const conteudo = textoDa(m);
-  if (!conteudo) return;
+  if (!conteudo) {
+    const tipos = tiposIgnorados(m);
+    if (tipos.length) console.warn(`[whatsapp] mensagem de um tipo que não sei ler: ${tipos.join(", ")}`);
+    return;
+  }
   const telefone = await telefoneDo(s, m);
   const ts = Number(m.messageTimestamp ?? 0);
   // Áudio: baixa aqui e manda junto, para a Garimpo guardar e transcrever.
   let audio: { base64: string; mimetype: string } | null = null;
   if (conteudo.tipo === "audio") {
     try {
-      const c = m.message!;
-      const am = (c.ephemeralMessage?.message ?? c.viewOnceMessage?.message ?? c).audioMessage;
+      const am = semEnvelope(m.message!).audioMessage;
       const buf = (await downloadMediaMessage(m, "buffer", {}, { logger: log, reuploadRequest: s.updateMediaMessage })) as Buffer;
       if (buf.length <= 10_000_000) audio = { base64: buf.toString("base64"), mimetype: am?.mimetype ?? "audio/ogg; codecs=opus" };
     } catch (e) {
