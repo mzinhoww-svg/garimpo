@@ -17,9 +17,9 @@ var R=q("#reserva form");if(R){var rs=function(){link(q("a.botao",R),"Oi! Quero 
 /* agenda */
 var A=q("#agenda");if(A){var bt=q(".painel a.botao",A),rm=q(".resumo",A),bar=q(".barra");
 var ag=function(){var s=qq('input[name="servico"]:checked',A).map(function(i){return i.value}),d=marcado(A,"dia"),h=marcado(A,"hora"),nm=q('[name="quem"]',A).value.trim();
-rm.textContent=s.length?s.join(", ")+". "+d.charAt(0).toUpperCase()+d.slice(1)+", às "+h+".":"Escolha pelo menos um serviço.";
-var t=B.msg+"\\n"+(s.length?s.map(function(x){return "- "+x}).join("\\n")+"\\n":"")+"Dia: "+d+"\\nHorário: "+h+(nm?"\\nNome: "+nm:"");link(bt,t);link(q("a",bar),t);
-q(".n",bar).textContent=s.length>1?s.length+" serviços, "+h:s[0]?s[0]+", "+h:"";bar.classList.toggle("tem",!!s.length&&perto&&!vendo)};
+rm.textContent=s.length?s.join(", ")+". "+(d?d.charAt(0).toUpperCase()+d.slice(1)+", às "+h+".":""):"Escolha pelo menos um serviço.";
+var t=B.msg+"\\n"+(s.length?s.map(function(x){return "- "+x}).join("\\n")+"\\n":"")+(d?"Dia: "+d+"\\nHorário: "+h:"")+(nm?(d?"\\n":"")+"Nome: "+nm:"");link(bt,t);link(q("a",bar),t);
+q(".n",bar).textContent=s.length>1?s.length+" serviços"+(h?", "+h:""):s[0]?s[0]+(h?", "+h:""):"";bar.classList.toggle("tem",!!s.length&&perto&&!vendo)};
 var vendo=false,perto=false;if("IntersectionObserver" in window){new IntersectionObserver(function(e){perto=e[0].isIntersecting;ag()},{rootMargin:"0px 0px -45% 0px"}).observe(A);new IntersectionObserver(function(e){vendo=e[0].isIntersecting;ag()}).observe(bt)}
 A.addEventListener("change",ag);A.addEventListener("input",ag);A.addEventListener("submit",function(e){e.preventDefault()});ag()}
 /* pedido */

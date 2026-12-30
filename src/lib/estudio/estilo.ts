@@ -168,6 +168,7 @@ fieldset{border:0;padding:0;min-width:0}
 .painel .botao{width:100%}
 .resumo{line-height:1.4;min-height:3em}
 @media(min-width:560px){.servicos{grid-template-columns:1fr 1fr;gap:16px}.servico{grid-template-columns:1fr auto;grid-template-rows:190px auto;gap:0;padding-bottom:16px}.servico .img{grid-column:1/-1}.servico .t2{padding:16px 0 0 18px}.servico .ok{margin:16px 16px 0 8px;align-self:start}.servico:has(:checked) .img{clip-path:inset(3px 3px 0 3px)}}
+.servico.sf{grid-template-columns:1fr 40px;grid-template-rows:auto;min-height:76px;padding:12px 0 12px 18px;align-self:start;align-items:center}.servico.sf .t2{padding:0}.servico.sf .ok{margin:0}
 @media(min-width:1000px){.agenda{grid-template-columns:1.35fr 1fr;align-items:start;gap:48px}.painel{position:sticky;top:96px;padding:32px}.servico:hover .img img{transform:scale(1.03)}.painel .dias{margin:0 -32px;padding:4px 32px}}
 
 /* notas do Google */
