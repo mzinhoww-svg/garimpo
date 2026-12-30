@@ -116,6 +116,8 @@ export function montarPagina(ramoId: string, v: Valores): string {
   const comNota = notaNum >= 4 && Number(v.avaliacoes) > 0;
   const quantas = Number(v.avaliacoes || 0).toLocaleString("pt-BR");
   const agenda = ramo.tipo === "agenda";
+  // Quem atende por ordem de chegada não reserva mesa.
+  const reserva = ramo.reserva && !/^n[aã]o$/i.test(v.reserva?.trim() ?? "");
   const rotuloZap = zap ? "no WhatsApp" : "por telefone";
   const og = e.og;
   const mensagem = ramo.rotulos.mensagem;
@@ -123,7 +125,7 @@ export function montarPagina(ramoId: string, v: Valores): string {
   const selo = logo ? `<span class="selo ${tema.selo}">${img(logo, false, false, "")}</span>` : `<span class="selo ${tema.selo}" aria-hidden="true">${esc(iniciaisDe(nome))}</span>`;
   const estrelas = `<span class="estrelas" aria-hidden="true">${estrela.repeat(5)}<span style="width:${Math.min(100, notaNum * 20).toFixed(0)}%">${estrela.repeat(5)}</span></span>`;
   const notaCapa = comNota ? `<a class="nota" href="${mapa || "#onde"}"${mapa ? ' target="_blank" rel="noopener"' : ""}><strong>${nota}</strong><span>${estrelas}${quantas} avaliações no Google</span></a>` : "";
-  const acoes = `<div class="acoes"><a class="botao" href="#${agenda ? "agenda" : "pedido"}">${ramo.rotulos.botao}</a><a class="botao vazado" href="${ramo.reserva ? "#reserva" : "#onde"}">${ramo.reserva ? "Reservar mesa" : "Como chegar"}</a></div>`;
+  const acoes = `<div class="acoes"><a class="botao" href="#${agenda ? "agenda" : "pedido"}">${ramo.rotulos.botao}</a><a class="botao vazado" href="${reserva ? "#reserva" : "#onde"}">${reserva ? "Reservar mesa" : "Como chegar"}</a></div>`;
   const titulo = `<h1>${esc(nome)}</h1>`;
   const texto = `<p class="frase">${esc(frase)}</p>`;
 
@@ -195,12 +197,12 @@ ${ramoId === "padaria" ? '<fieldset><legend>Para que dia?</legend><div class="di
 <style>${css}</style>
 </head>
 <body data-zap="${zap}" data-tel="${tel}" data-msg="${esc(mensagem)}">
-<header class="topo"><div class="dentro"><a class="marca" href="#">${selo}<b>${esc(marcaCurta(nome))}</b></a><nav aria-label="Página"><a href="#${agenda ? "agenda" : "pedido"}">${agenda ? "Serviços" : ramoId === "restaurante" || ramoId === "churrasco" || ramoId === "lanches" ? "Cardápio" : "Produtos"}</a><a href="#ambiente">${agenda ? "Trabalhos" : "O lugar"}</a><a href="#onde">Onde fica</a></nav><a class="botao" href="#${agenda ? "agenda" : ramo.reserva ? "reserva" : "pedido"}">${agenda ? "Marcar" : ramo.reserva ? "Reservar" : ramoId === "padaria" ? "Encomendar" : ramoId === "mercado" ? "Montar lista" : "Pedir"}</a></div></header>
+<header class="topo"><div class="dentro"><a class="marca" href="#">${selo}<b>${esc(marcaCurta(nome))}</b></a><nav aria-label="Página"><a href="#${agenda ? "agenda" : "pedido"}">${agenda ? "Serviços" : ramoId === "restaurante" || ramoId === "churrasco" || ramoId === "lanches" ? "Cardápio" : "Produtos"}</a><a href="#ambiente">${agenda ? "Trabalhos" : "O lugar"}</a><a href="#onde">Onde fica</a></nav><a class="botao" href="#${agenda ? "agenda" : reserva ? "reserva" : "pedido"}">${agenda ? "Marcar" : reserva ? "Reservar" : ramoId === "padaria" ? "Encomendar" : ramoId === "mercado" ? "Montar lista" : "Pedir"}</a></div></header>
 <main>
 ${capaHtml}
 ${agenda ? agendaHtml() : pedidoHtml()}
 <section class="secao ambiente" id="ambiente" style="padding-top:0"><div class="dentro"><div class="cab"><h2>${esc(esp.ambiente.titulo)}</h2><p class="aviso">${esc(v.sobre || esp.ambiente.texto)}</p></div><div class="galeria">${e.ambiente.map((f, k) => `<div>${img(f, k === 0 || k === 1)}</div>`).join("")}</div></div></section>
-${ramo.reserva ? reservaHtml() : ""}
+${reserva ? reservaHtml() : ""}
 ${comNota ? `<section class="avaliacao forte"><div class="dentro"><div class="numero">${nota}</div><div>${estrelas}<p style="margin-top:14px">É a nota de ${esc(nome)} no Google, com ${quantas} avaliações de clientes.</p></div>${mapa ? `<a class="botao" href="${mapa}" target="_blank" rel="noopener">Ler as avaliações</a>` : ""}</div></section>` : ""}
 <section class="onde${vista ? "" : " semvista"}" id="onde">${vista ? `<div class="vista">${img(vista, true)}</div>` : ""}<div class="cartao forte"><h2>${e.bairro ? esc(`${e.bairro}, ${cidade}`) : "Onde fica"}</h2><dl>${linhas}</dl>${mapa ? `<div class="acoes"><a class="botao" href="${mapa}" target="_blank" rel="noopener">Traçar a rota</a></div>` : ""}</div>${v.endereco ? `<iframe title="Mapa: ${esc(nome)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=${encodeURIComponent(`${v.nome}, ${v.endereco}`)}&amp;output=embed"></iframe>` : ""}</section>
 </main>

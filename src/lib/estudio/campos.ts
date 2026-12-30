@@ -10,5 +10,6 @@ export const CAMPOS_ESTUDIO = {
   fotos: "Endereços https das fotos do negócio, um por linha",
   cardapio: "Uma linha por item: Nome | descrição | preço | foto. Um grupo começa com ##",
   horario: "Horário de funcionamento",
+  reserva: "Reserva de mesa: escreva não se a casa atende por ordem de chegada",
   sobre: "Texto sobre o lugar",
 } as const;

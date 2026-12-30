@@ -56,6 +56,14 @@ test("cardápio próprio substitui o de exemplo", () => {
   assert.doesNotMatch(h, /Barba na máquina/);
 });
 
+test("casa que não reserva mesa fica sem reserva, com o horário", () => {
+  const v = { ...base, nome: "Restaurante Frigideiras", horario: "Todos os dias, 11:30 às 16:00 e 19:00 às 23:00" };
+  assert.match(montarPagina("restaurante", v), /id="reserva"/);
+  const h = montarPagina("restaurante", { ...v, reserva: "Não" });
+  assert.doesNotMatch(h, /id="reserva"|href="#reserva"|Reservar/);
+  assert.match(h, /<dt>Horário<\/dt><dd>Todos os dias, 11:30/);
+});
+
 test("toda foto citada existe no acervo e no disco", () => {
   for (const [r, ramo] of Object.entries(RAMOS_ESTUDIO)) for (const e of ramo.especialidades) for (const f of [...e.capas, ...e.apoio, ...e.ambiente.fotos, ...e.grupos.flatMap((g) => g.itens.map((i) => i.foto)).filter(Boolean)]) assert.ok(Object.hasOwn(FOTOS, f), `${r}/${e.id}: ${f}`);
   for (const [f, d] of Object.entries(FOTOS)) for (const a of [`${f}-p.webp`, ...(d[3] ? [`${f}.webp`] : [])]) assert.ok(existsSync(join(PUBLICO, "modelos/estudio", a)), a);
