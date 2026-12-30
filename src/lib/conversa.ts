@@ -483,7 +483,7 @@ export async function receberMensagem(m: Recebida): Promise<"gravada" | "repetid
 
 /** Uma vez a cada melhora do detector (mude o número): remarca as respostas de robô gravadas como de gente. */
 export async function corrigirRobosAntigos() {
-  const chave = "robosAntigosCorrigidos:2";
+  const chave = "robosAntigosCorrigidos:3";
   if (await db.config.findUnique({ where: { chave }, select: { chave: true } })) return;
   const rs = await db.evento.findMany({ where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "asc" }, select: { id: true, tipo: true, negocioId: true, texto: true, automatica: true, midia: true, criadoEm: true } });
   const porNegocio = new Map<string, typeof rs>();

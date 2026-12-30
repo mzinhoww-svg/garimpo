@@ -67,12 +67,14 @@ export function pareceAutomatica(corpo: string): boolean {
 /**
  * Automática pelo texto, ou pela pressa: em menos de 10 s não foi digitada. Vale para a 1ª resposta e,
  * enquanto só o robô falou (`soRobo`), para as longas: uma pessoa que chega manda um "oi" nesse tempo.
+ * Em até 6 s, bastam 16 letras: ler a nossa mensagem e digitar "Olá, boa noite Fulano" leva mais do que isso.
  */
 export function respostaAutomatica(e: { texto: string; primeiraResposta: boolean; soRobo: boolean; recebidaEm: Date; nossaUltimaEm: Date | null }): boolean {
   if (pareceAutomatica(e.texto)) return true;
-  if (!(e.primeiraResposta || (e.soRobo && e.texto.length >= 40)) || !e.nossaUltimaEm) return false;
+  if (!e.nossaUltimaEm) return false;
   const ms = e.recebidaEm.getTime() - e.nossaUltimaEm.getTime();
-  return ms >= 0 && ms < 10_000;
+  if (ms < 0 || ms >= 10_000) return false;
+  return e.primeiraResposta || (e.soRobo && (e.texto.length >= 40 || (ms <= 6_000 && e.texto.trim().length >= 16)));
 }
 
 /**

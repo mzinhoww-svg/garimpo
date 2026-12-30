@@ -957,7 +957,7 @@ try {
     const automaticas = (id) => db.prepare("select automatica a from Evento where id=?").get(id).a;
     const antes = saidas();
     assert.equal((await api("GET", "/vendas?p=4sem&cidade=vendopolis")).contas.responderam, 3, "antes da correção");
-    db.prepare("delete from Config where chave='robosAntigosCorrigidos:2'").run();
+    db.prepare("delete from Config where chave='robosAntigosCorrigidos:3'").run();
     app.kill("SIGKILL"); await dorme(500); await subir();
     assert.ok(await ate(() => automaticas("pv-antigo") === 1), "não remarcou");
     await dorme(1500);
