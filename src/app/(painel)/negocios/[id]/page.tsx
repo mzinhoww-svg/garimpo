@@ -13,6 +13,9 @@ import { ativo, configPrecos, enderecoPublico } from "@/lib/config";
 import { configPages } from "@/lib/cloudflare-pages";
 import { db } from "@/lib/db";
 import { AGENTES, brl, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
+import { ramoEstudioDe } from "@/lib/estudio/escolha";
+import { ramoDoEstudio } from "@/lib/estudio/pagina";
+import { garantirModelosProntos } from "@/lib/semente";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
 import { precoDoNegocio } from "@/lib/precos";
 import { diaEHora, reais } from "@/lib/precos-regras";
@@ -33,11 +36,16 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
     },
   });
   if (!n) notFound();
-  const [modelos, base, checkout, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), ativo("checkout"), configPages()]);
+  await garantirModelosProntos();
+  const [modelos, base, checkout, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, slug: true, html: true } }), enderecoPublico(), ativo("checkout"), configPages()]);
   const preco = (await configPrecos()).ligado ? await precoDoNegocio(id) : null;
   const pagesLigado = !!pages;
   const padrao = new Set<string>(VARIAVEIS.map((v) => v.id));
-  const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)) }));
+  const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)), estudio: !!ramoDoEstudio(m.html) }));
+  // O modelo do Estúdio do mesmo ramo vem escolhido.
+  const ramoEstudio = ramoEstudioDe(n.categoria, n.nome);
+  const doRamo = ramoEstudio && modelos.find((m) => m.slug === `estudio-${ramoEstudio}`)?.id;
+  if (doRamo) listaModelos.sort((a, b) => Number(b.id === doRamo) - Number(a.id === doRamo));
   const mensagens = n.eventos.filter((e) => e.tipo === "MENSAGEM_ENVIADA" || e.tipo === "RESPOSTA_RECEBIDA");
   const ultimas = mensagens.slice(0, 3).reverse();
   const etapaIdx = ordemEtapa(n.etapa);

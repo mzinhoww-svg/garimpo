@@ -3,7 +3,10 @@ import "server-only";
 import { aleatorio } from "@/lib/cripto";
 import { configGeral, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
+import { ramoEstudioDe } from "@/lib/estudio/escolha";
+import { montarPagina, ramoDoEstudio } from "@/lib/estudio/pagina";
 import { aplicarTrocas, preencher, valoresDoNegocio, type Troca } from "@/lib/modelos";
+import { garantirModelosProntos } from "@/lib/semente";
 import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 
 const slugDe = (nome: string) =>
@@ -14,6 +17,17 @@ const slugDe = (nome: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 40) || "previa";
+
+/** O modelo do Estúdio para o ramo do negócio, quando ninguém escolheu um. */
+export async function modeloDoRamo(negocioId: string): Promise<string> {
+  const n = await db.negocio.findUnique({ where: { id: negocioId }, select: { nome: true, categoria: true } });
+  if (!n) throw new Error("Negócio não encontrado.");
+  const ramo = ramoEstudioDe(n.categoria, n.nome);
+  await garantirModelosProntos();
+  const m = ramo && (await db.modelo.findUnique({ where: { slug: `estudio-${ramo}` }, select: { id: true, ativo: true } }));
+  if (!m || !m.ativo) throw new Error("O Estúdio não tem modelo para esse ramo. Escolha um modelo em GET /api/v1/modelos e mande o modeloId.");
+  return m.id;
+}
 
 export async function gerarPrevia(negocioId: string, modeloId: string, valores: Record<string, string>, autor: Autor) {
   const [n, m, geral] = await Promise.all([
@@ -86,5 +100,6 @@ export async function renderizarPrevia(slug: string, contarVisita = false): Prom
   }
   const base = valoresDoNegocio(p.negocio);
   const valores = { ...base, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== "")) };
-  return preencher(aplicarTrocas(p.modelo.html, trocas), valores);
+  const ramo = ramoDoEstudio(p.modelo.html);
+  return ramo ? montarPagina(ramo, valores) : preencher(aplicarTrocas(p.modelo.html, trocas), valores);
 }

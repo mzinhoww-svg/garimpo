@@ -29,3 +29,4 @@
 | 2026-12-03 | topo à prova de cache | grade e tamanhos do topo em style inline: não somem se o CSS do dev chegar velho |
 | 2026-12-03 | cafezinho | cartão na página Obrigado: xícara com vapor (CSS puro) e link para deidegraca.com.br |
 | 2026-12-03 | busca → oportunidades | o Rastro mostra novos x já conhecidos e linka /oportunidades?busca=<id> já filtrado; Oportunidades se atualiza ao voltar para a aba |
+| 2026-12-30 | Estúdio de prévias | o modelo guarda só o ramo; a página é montada na hora por `src/lib/estudio` (19 estilos, 3 capas, fotos por especialidade, pedido e agenda no WhatsApp); fotos e fontes sobem junto no Cloudflare; prévias antigas não mudam |

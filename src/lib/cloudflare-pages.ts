@@ -1,9 +1,12 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { blake3Hex } from "@/lib/blake3";
 import { enderecoPublico, integracao } from "@/lib/config";
 import { db } from "@/lib/db";
-import { branchDoLink, branchDoSlug, comFotosDoPainel } from "@/lib/endereco-previa";
+import { arquivosDoEstudio, branchDoLink, branchDoSlug, comFotosJunto } from "@/lib/endereco-previa";
 import { paginaSimples } from "@/lib/html-seguro";
 import { renderizarPrevia } from "@/lib/previas";
 import { comRastreio, scriptRastreio } from "@/lib/rastreamento";
@@ -123,6 +126,20 @@ async function pixelDeVisita(slug: string) {
   return scriptRastreio(`${base}/p/${encodeURIComponent(slug)}/evento`, "cloudflare") + `<img src="${base}/p/${encodeURIComponent(slug)}/visita" alt="" width="1" height="1" style="position:absolute;left:-9999px" referrerpolicy="no-referrer-when-downgrade">`;
 }
 
+const TIPOS: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", woff2: "font/woff2" };
+
+/** Fotos e fontes do Estúdio sobem com a página: abre mais rápido e não depende do painel. O Cloudflare só recebe as que ainda não tem. */
+async function arquivosDaPagina(html: string): Promise<Arquivo[]> {
+  const lidos = await Promise.all(
+    arquivosDoEstudio(html.replace(/<meta property="og:image"[^>]*>/, "")).map(async (c) => {
+      // Faltou no disco: a página busca no painel.
+      const conteudo = await readFile(join(process.cwd(), "public", c)).catch(() => null);
+      return conteudo && { caminho: c.slice(1), conteudo, tipo: TIPOS[c.slice(c.lastIndexOf(".") + 1)] };
+    }),
+  );
+  return lidos.filter((a) => a !== null);
+}
+
 /** Publica (ou republica) uma prévia no Cloudflare Pages e guarda o endereço. */
 export async function publicarPrevia(previaId: string): Promise<{ link: string }> {
   const cfg = await configPages();
@@ -131,15 +148,16 @@ export async function publicarPrevia(previaId: string): Promise<{ link: string }
   if (!p) throw new CloudflareErro("Prévia não encontrada.");
   const pagina = await renderizarPrevia(p.slug, false);
   if (pagina === null || pagina === "expirada") throw new CloudflareErro("Essa prévia está expirada ou descartada: gere outra para publicar.");
-  const html = comFotosDoPainel(pagina, await basePublica());
+  const junto = await arquivosDaPagina(pagina);
+  const html = comFotosJunto(pagina, await basePublica(), junto.map((a) => `/${a.caminho}`));
   const pixel = await pixelDeVisita(p.slug);
   const final = pixel ? comRastreio(html, pixel) : html;
   const link = await publicar(
     cfg,
     await branchDaPrevia(p),
-    [{ caminho: "index.html", conteudo: final, tipo: "text/html" }],
+    [{ caminho: "index.html", conteudo: final, tipo: "text/html" }, ...junto],
     `Prévia de ${p.negocio.nome}`,
-    "/*\n  X-Robots-Tag: noindex\n  Referrer-Policy: strict-origin-when-cross-origin\n",
+    "/*\n  X-Robots-Tag: noindex\n  Referrer-Policy: strict-origin-when-cross-origin\n/modelos/*\n  Cache-Control: public, max-age=604800\n",
   );
   await db.previa.update({ where: { id: p.id }, data: { linkPublico: link, publicadaEm: new Date() } });
   return { link };

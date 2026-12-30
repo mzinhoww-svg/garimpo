@@ -55,6 +55,7 @@ const ia = http.createServer(async (q, r) => {
 // Cloudflare de mentira: guarda o que está no ar em cada endereço.
 const noAr = {};
 const arquivos = {};
+const manifestos = {};
 const cf = http.createServer(async (q, r) => {
   const partes = []; for await (const p of q) partes.push(p);
   const bruto = Buffer.concat(partes);
@@ -64,6 +65,7 @@ const cf = http.createServer(async (q, r) => {
   if (q.url.endsWith("/assets/upload")) { for (const a of JSON.parse(bruto)) arquivos[a.key] = Buffer.from(a.value, "base64").toString(); return certo({}); }
   if (q.url.endsWith("/deployments")) {
     const f = await new Response(bruto, { headers: { "content-type": q.headers["content-type"] } }).formData();
+    manifestos[f.get("branch")] = JSON.parse(f.get("manifest"));
     noAr[f.get("branch")] = arquivos[JSON.parse(f.get("manifest"))["/index.html"]];
     return certo({ url: "https://x.previas.pages.dev", aliases: [`https://${f.get("branch")}.previas.pages.dev`] });
   }
@@ -250,6 +252,22 @@ try {
     assert.ok(noAr[branch(a.link)].includes(a.nome) && noAr[branch(nova)].includes(b.nome));
     await api("PATCH", `/previas/${a.id}`, { status: "DESCARTADA" });
     assert.match(noAr[branch(a.link)], /fora do ar/);
+    // Página do Estúdio no lugar da antiga: mesmo link, fotos e fontes no próprio endereço.
+    const trocada = await api("PATCH", `/previas/${b.id}`, { modeloId: "estudio", publicar: true });
+    assert.equal(trocada.erro, "sem_modelo", "ramo sem Estúdio não pode trocar a página");
+    db.prepare("update Negocio set categoria='Barbearia' where id=(select negocioId from Previa where id=?)").run(b.id);
+    const nb = await api("PATCH", `/previas/${b.id}`, { modeloId: "estudio", valores: { cor: "#0b5f6e" }, publicar: true });
+    assert.equal(nb.link, nova, JSON.stringify(nb).slice(0, 400));
+    const pagina = noAr[branch(nova)];
+    assert.match(pagina, /id="agenda"/);
+    assert.match(pagina, /--forte:#0b5f6e/);
+    const fotos = [...pagina.matchAll(/src="(\/modelos\/estudio\/[^"]+)"/g)].map((m) => m[1]);
+    assert.ok(fotos.length > 5 && fotos.every((f) => manifestos[branch(nova)][f]), "foto fora do deploy");
+    assert.match(pagina, /og:image" content="https:\/\/painel\.exemplo\/modelos\/estudio\//);
+    // Sem modeloId, a prévia nova já nasce no Estúdio.
+    const nc = (await api("POST", "/negocios", { nome: "Padaria Teste", categoria: "Padaria", whatsapp: numero() })).negocio;
+    const pc = await api("POST", "/previas", { negocioId: nc.id });
+    assert.match(noAr[branch(pc.link)], /Monte sua encomenda/);
     db.prepare("delete from Config where chave='integracao.publicacao.cloudflare_pages'").run();
   });
 

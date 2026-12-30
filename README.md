@@ -148,6 +148,10 @@ O Rastro (navegador) e o WhatsApp por QR precisam de uma máquina ligada: rode-o
 
 ## Modelos de prévia
 
+**Estúdio.** Restaurante, churrasco, lanches, padaria, barbearia, salão e mercado já vêm prontos, com fotos, pedido, reserva e agendamento que chegam escritos no WhatsApp. O nome, a especialidade e o bairro decidem estilo, capa, fotos e cardápio, então dois negócios do mesmo ramo não saem iguais. Dá para trocar cor, logotipo, fotos, cardápio e horário em cada prévia. Fotos do Pexels, de uso comercial livre (`src/lib/estudio/acervo.ts`).
+
+Para qualquer outro ramo, importe o seu HTML:
+
 1. **Prévias e modelos → Importar modelo**: arraste um `.html` (CSS dentro do arquivo, imagens por link).
 2. O sistema acha o nome, telefone, endereço, link do WhatsApp e do Maps e sugere a troca. Você confirma.
 3. Ou escreva direto no HTML: `{{nome}}`, `{{cidade}}`, `{{telefone}}`, `{{whatsapp_link}}`, `{{endereco}}`, `{{nota}}`, `{{avaliacoes}}`, `{{maps_link}}`, `{{categoria}}`, `{{instagram}}`, `{{foto}}`, `{{iniciais}}`, `{{ano}}`.
