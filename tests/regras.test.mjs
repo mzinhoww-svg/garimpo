@@ -117,6 +117,7 @@ test("respostas antigas: aviso, repetição e anexo do robô são remarcados; ge
   const RECADO = "Entendido! Deixei sua mensagem com a equipe. Valeu por esperar!";
   assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, "Olá, bom dia", { automatica: true }), nos(100), r("b", 105, RECADO)]), ["b"], "só o robô falou, e em 5 s");
   assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), r("b", 16, "Obrigada pelo contato e pelo cuidado."), nos(100), r("c", 105, RECADO)]), [], "já havia gente na conversa");
+  assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), nos(100), r("b", 104, "Desculpe, *não consegui te entender.*"), r("c", 105, "Olá, Boa noite Fulano"), r("d", 105, "No momento não estamos abertos. Hoje funcionamos das 18:30 às 22:00.")]), ["b", "c", "d"], "três frases seguidas do robô");
   assert.deepEqual(robosNaoReconhecidos([nos(0), r("a", 2, FERIAS, { automatica: true }), nos(100), r("b", 105, "Não quero receber mensagens, por favor me tirem da lista")]), [], "pedido para parar é sempre de gente");
 });
 
@@ -133,6 +134,7 @@ test("resposta em segundos: robô enquanto só o robô falou, e só se for longa
   assert.equal(r(LONGO, 5), true);
   assert.equal(r(LONGO, 16), false);
   assert.equal(r("Oi, sou o dono", 5), false);
+  for (const t of ["Desculpe, *não consegui te entender.*", "Olá, Boa noite Fulano"]) assert.deepEqual([r(t, 5), r(t, 8), r(t, 5, { soRobo: false })], [true, false, false], t);
   assert.equal(r(LONGO, 5, { soRobo: false }), false, "já falou com gente");
   assert.equal(r("Oi", 5, { primeiraResposta: true }), true);
 });
