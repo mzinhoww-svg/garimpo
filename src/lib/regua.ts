@@ -12,7 +12,7 @@ import { moverEtapa } from "@/lib/negocios";
 import { diaEHora, reais } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
 import { fusoDe, FUSOS, type Horario } from "@/lib/regras";
-import { chaveDe, horaLocal, janelaAberta, LACUNA_DA_HORA, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
+import { chaveDe, horaLocal, jaMandouLink, janelaAberta, LACUNA_DA_HORA, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, TEXTOS_JA_TEM_LINK, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
 import { emOrdem, revisarPasso, textosDaRegua, VIU } from "@/lib/regua-textos";
 import { temSiteProprio } from "@/lib/site";
 import { lerExtras, salvarTrava } from "@/lib/travas";
@@ -130,7 +130,7 @@ async function ultimoAssunto(n: Linha): Promise<string> {
   }
 }
 
-type Pronto = { texto: string; mensagemId: string; versao: string };
+type Pronto = { texto: string; mensagemId: string | null; versao: string | null };
 
 /** Escolhe a versão (a que funciona mais sai mais) e preenche. Se faltar algo nela (ex.: sem prévia), tenta a outra. */
 async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Sequencia; passo: number; degrau?: number }): Promise<Pronto | null> {
@@ -139,7 +139,16 @@ async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Seq
   const conversou = n.eventos.findLast((e) => e.tipo === "RESPOSTA_RECEBIDA" && !e.automatica)?.criadoEm;
   const pix = sequencia === "PIX" ? cobrancaDe(n) : null;
   const preco = degrau === undefined ? null : reais((await configPrecos()).degraus[degrau].valor);
+  const repetiria = !!previa && jaMandouLink(n.eventos.filter((e) => e.tipo === "MENSAGEM_ENVIADA").map((e) => e.texto), previa.link, n.previas[0].slug);
+  const temLink = (t: string) => t.includes("[link]");
+  // Já tem o link: primeiro os textos que não o repetem.
+  if (repetiria) opcoes.sort((a, b) => Number(temLink(a.texto)) - Number(temLink(b.texto)));
   for (const m of opcoes) {
+    if (repetiria && sequencia === "SEM_RESPOSTA" && passo === 1 && temLink(m.texto)) {
+      const texto = preencherTexto(TEXTOS_JA_TEM_LINK[Math.floor(Math.random() * TEXTOS_JA_TEM_LINK.length)], { "negócio": n.nome });
+      // Não é a versão A nem a B: fica fora da comparação entre elas.
+      if (texto) return { texto, mensagemId: null, versao: null };
+    }
     // Sem prévia, um texto que fala do exemplo prometeria o que não existe.
     if (!previa && /\bexemplo\b/i.test(m.texto)) continue;
     const valores: Lacunas = {

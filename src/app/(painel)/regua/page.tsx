@@ -9,7 +9,7 @@ import { enviosDeHoje } from "@/lib/conversa";
 import { db } from "@/lib/db";
 import { mesmoPublico, tendencia, type Placar } from "@/lib/aprendizado-regras";
 import { filaDaRegua, paradasDaSemana, type ItemRegua } from "@/lib/regua";
-import { chaveDe, LACUNAS, SEQUENCIAS, type Sequencia } from "@/lib/regua-regras";
+import { chaveDe, LACUNAS, SEQUENCIAS, TEXTOS_JA_TEM_LINK, type Sequencia } from "@/lib/regua-regras";
 import { quadroDeTextos, type LugarDeTexto } from "@/lib/regua-textos";
 import { exigirUsuario } from "@/lib/sessao";
 import { lerExtras } from "@/lib/travas";
@@ -201,6 +201,7 @@ export default async function PaginaRegua() {
 
       <h2 id="textos" className="mb-1 scroll-mt-24 text-[17px]">Textos</h2>
       <p className="mb-2 max-w-[72ch] text-[14px] text-tinta-3">As versões A e B se revezam até cada uma ter 30 envios com o prazo de 7 dias encerrado. Daí em diante, a que recebe mais respostas sai mais, e a outra fica com pelo menos 20%. Uma versão sai do ar quando perde com clareza, a partir de 60 envios, ou quando mais de 5% pedem para parar, a partir de 20. Editar um texto recomeça a contagem dele.</p>
+      <p className="mb-2 max-w-[72ch] text-[14px] text-tinta-3">Quem já recebeu o link do exemplo não recebe de novo no primeiro toque de quem não respondeu. No lugar da versão A ou B sai uma destas, fora da comparação: {TEXTOS_JA_TEM_LINK.map((t) => `“${t}”`).join(" ou ")}</p>
       <p className="mb-4 max-w-[72ch] text-[14px] text-tinta-3">Use as lacunas {LACUNAS.map((l) => `[${l}]`).join(", ")}: elas são preenchidas em cada envio. [preço] só funciona nas ofertas e [data e hora], nas ofertas e no Pix.</p>
       <div className="mb-8 flex flex-col gap-4">
         {(Object.keys(SEQUENCIAS) as Sequencia[]).reverse().map((s) => {

@@ -73,7 +73,7 @@ const cf = http.createServer(async (q, r) => {
 }).listen(IA + 1);
 const desvio = `const f = globalThis.fetch; globalThis.fetch = (u, o) => f(typeof u === "string" ? u.replace("https://api.cloudflare.com", "http://127.0.0.1:${IA + 1}") : u, o);`;
 
-const env = { ...process.env, NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(desvio)}`, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
+const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import data:text/javascript,${encodeURIComponent(desvio)}`, DATABASE_URL: `file:${BANCO}`, APP_SECRET: "segredo-de-teste-com-tamanho-suficiente", APP_URL: "https://painel.exemplo", WHATSAPP_TOKEN: "tok", WHATSAPP_URL: `http://127.0.0.1:${WA}`, NODE_ENV: "production", RETOMADA_MS: "1000" };
 execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push"], { env, stdio: "ignore" });
 const db = new (createRequire(import.meta.url)("better-sqlite3"))(BANCO);
 db.prepare("insert into ChaveApi(id,nome,prefixo,hash,ativa,chamadas,criadoEm) values('k','teste','gar_chave',?,1,0,?)").run(createHash("sha256").update(CHAVE).digest("hex"), new Date().toISOString());
@@ -562,6 +562,16 @@ try {
     assert.ok(new Date(db.prepare("select expiraEm from Previa where negocioId=?").get(n.id).expiraEm) > new Date(Date.now() + 7 * DIA), "mandaria link vencido");
     assert.equal((await naFila(n)).passo, 2);
     desligar();
+  });
+  await prova("já recebeu o link: o primeiro toque só pergunta, sem repetir e sem contar para A ou B", async () => {
+    const n = await parado();
+    db.prepare("update Evento set texto=texto||? where negocioId=? and tipo='MENSAGEM_ENVIADA'").run(` https://garimpo.exemplo.com.br/p/s${n.id}`, n.id);
+    regua();
+    assert.ok(await ate(() => para(n).length === 2), "não enviou");
+    desligar();
+    assert.match(para(n)[1], /exemplo de página/); assert.doesNotMatch(para(n)[1], /https?:|[[\]]/);
+    const [t] = toques(n);
+    assert.deepEqual([t.sequencia, t.passo, t.status, t.mensagemId, t.versao], ["SEM_RESPOSTA", 1, "ENVIADO", null, null]);
   });
   await prova("intervalo: de 4 na vez sai 1", async () => {
     const ns = await Promise.all([parado(), parado(), parado(), parado()]);
