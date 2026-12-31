@@ -340,5 +340,17 @@ export const TEXTOS_CORRIGIDOS: Record<string, string> = {
   "Quer que eu grave um áudio curto explicando como funcionaria na [negócio]?": TEXTOS.SUMIU[1].B,
 };
 
+/** No lugar do primeiro toque de quem já recebeu o link: não repete o mesmo exemplo dias depois. */
+export const TEXTOS_JA_TEM_LINK = [
+  "Oi! Conseguiu ver o exemplo de página da [negócio]? Se quiser, troco as fotos e os textos pelos de vocês.",
+  "Oi! Deu para abrir o exemplo de página da [negócio]? Me conta o que você mudaria nele.",
+];
+
+/** O link desta prévia (ou o endereço dela no sistema) já foi em alguma mensagem nossa. */
+export function jaMandouLink(falas: string[], link: string, slug: string): boolean {
+  const alvos = [link.replace(/\/+$/, ""), `/p/${slug}`];
+  return falas.some((f) => alvos.some((a) => f.split(a).slice(1).some((resto) => !/^[\w-]/.test(resto))));
+}
+
 /** Freio: gente demais pedindo para parar nos últimos 7 dias. */
 export const passouDoLimiteDeParadas = (contatados: number, pediram: number) => contatados >= 20 && pediram / contatados > 0.05;
