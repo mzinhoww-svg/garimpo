@@ -3,11 +3,17 @@ import "server-only";
 import type { GrupoId } from "@/lib/catalogo";
 import { integracao } from "@/lib/config";
 import { enviarEmail } from "@/lib/email";
-import { testarRastro } from "@/lib/rastro";
+import { testarProvedorRastro } from "@/lib/rastro";
+import { testarIa } from "@/lib/ia/modelo";
+import { testarVoz } from "@/lib/voz";
 import { clienteDe } from "@/lib/whatsapp";
+import { testarPages } from "@/lib/cloudflare-pages";
 
 /** Confere se as chaves salvas funcionam, sem cobrar nem enviar nada para cliente. */
 export async function testarIntegracao(g: GrupoId, p: string, emailDoUsuario: string): Promise<{ ok: boolean; mensagem: string }> {
+  if (g === "ia") return testarIa(p);
+  if (g === "transcricao" || g === "voz") return testarVoz(g, p);
+  if (g === "publicacao") return testarPages();
   const v = await integracao(g, p);
   if (!v) return { ok: false, mensagem: "Salve as chaves antes de testar." };
   const pedir = async (url: string, headers: Record<string, string>) => {
@@ -37,7 +43,7 @@ export async function testarIntegracao(g: GrupoId, p: string, emailDoUsuario: st
       if (s.estado === "fora_do_ar") return { ok: false, mensagem: s.detalhe ?? "Não respondeu." };
       return { ok: true, mensagem: "Chegou ao serviço. Falta conectar o número (QR code em Conversas)." };
     }
-    if (g === "rastro") return testarRastro(String(v.url), String(v.token));
+    if (g === "rastro") return testarProvedorRastro(p, v);
     if (g === "email") {
       await enviarEmail(emailDoUsuario, "Teste do Garimpo", "<p>Se você recebeu isto, o e-mail está funcionando.</p>");
       return { ok: true, mensagem: `E-mail de teste enviado para ${emailDoUsuario}.` };

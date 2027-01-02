@@ -6,7 +6,8 @@ import { z } from "zod";
 
 import type { Resultado } from "@/components/cliente";
 import { novaChave } from "@/lib/api";
-import { salvarGeral } from "@/lib/config";
+import { salvarGeral, salvarOferta } from "@/lib/config";
+import { TIPOS_OFERTA, type TipoOferta } from "@/lib/oferta";
 import { conferirSenha, hashSenha } from "@/lib/cripto";
 import { db } from "@/lib/db";
 import { checarTexto, limparTexto } from "@/lib/lista-negra";
@@ -230,6 +231,15 @@ export async function salvarSistema(_: Resultado, f: FormData): Promise<Resultad
   await salvarGeral({ nomeSistema: t(f, "nomeSistema") || "Garimpo", appUrl, validadePreviaDias: Math.min(365, Math.max(1, Number(t(f, "validade")) || 30)) });
   revalidatePath("/", "layout");
   return { ok: true, mensagem: "Sistema salvo." };
+}
+
+export async function salvarOQueVende(_: Resultado, f: FormData): Promise<Resultado> {
+  await exigirUsuario();
+  const tipo = t(f, "tipo") as TipoOferta;
+  if (!TIPOS_OFERTA.some((x) => x.id === tipo)) return { ok: false, mensagem: "Escolha o ramo." };
+  await salvarOferta({ tipo, descricao: t(f, "descricao").slice(0, 1200), publico: t(f, "publico").slice(0, 400) });
+  revalidatePath("/", "layout");
+  return { ok: true, mensagem: "Salvo. A chance no mapa e a IA já usam isso." };
 }
 
 export async function novoUsuario(_: Resultado, f: FormData): Promise<Resultado> {

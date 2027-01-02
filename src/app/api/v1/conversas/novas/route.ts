@@ -1,5 +1,6 @@
 import { ok, rota } from "@/lib/api";
 import { db } from "@/lib/db";
+import { urlMidia } from "@/lib/midia";
 
 export const dynamic = "force-dynamic";
 
@@ -13,5 +14,5 @@ export const GET = rota(async (req) => {
     take: 200,
     include: { negocio: { select: { id: true, nome: true, etapa: true, conversaPausada: true } } },
   });
-  return ok({ respostas: eventos.map((e) => ({ id: e.id, negocio: e.negocio, texto: e.texto, em: e.criadoEm, automatica: e.automatica })), ate: eventos.at(-1)?.criadoEm ?? desde });
+  return ok({ respostas: eventos.map((e) => ({ id: e.id, negocio: e.negocio, texto: e.texto, em: e.criadoEm, automatica: e.automatica, midia: e.midia, transcricao: e.transcricao, midiaUrl: urlMidia(e.midiaArquivo) })), ate: eventos.at(-1)?.criadoEm ?? desde });
 });

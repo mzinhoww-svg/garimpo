@@ -1,0 +1,20 @@
+{
+  "name": "garimpo-voz",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Voz grátis do Garimpo: fala em português no seu computador (Piper), sem chave e sem token",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "opusscript": "0.1.1",
+    "sherpa-onnx-node": "1.13.8"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

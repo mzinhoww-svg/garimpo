@@ -13,6 +13,8 @@ export type Campo = {
   dica?: string;
   exemplo?: string;
   opcional?: boolean;
+  /** Valores sugeridos (a pessoa pode digitar outro). */
+  sugestoes?: string[];
 };
 
 export type Provedor = {
@@ -35,7 +37,7 @@ export type Grupo = {
   provedores: Provedor[];
 };
 
-export type GrupoId = "checkout" | "whatsapp" | "rastro" | "email";
+export type GrupoId = "checkout" | "whatsapp" | "rastro" | "email" | "ia" | "transcricao" | "voz" | "publicacao";
 
 export const GRUPOS: Grupo[] = [
   {
@@ -144,17 +146,43 @@ export const GRUPOS: Grupo[] = [
   {
     id: "rastro",
     nome: "Rastro",
-    pergunta: "Onde roda o Rastro, o buscador do Google Maps?",
-    multiplo: false,
+    pergunta: "Onde o Rastro procura negócios? Todas as fontes que você ligar buscam juntas.",
+    multiplo: true,
     provedores: [
       {
         id: "rastro",
-        nome: "Rastro",
-        resumo: "Busca negócios no Google Maps com um Chromium de verdade. Roda no seu computador ou na VPS (servicos/rastro).",
+        nome: "Rastro (Chromium grátis)",
+        resumo: "Busca negócios no Google Maps com um Chromium de verdade. Grátis, roda no seu computador ou na VPS (servicos/rastro).",
         servico: "servicos/rastro",
         campos: [
           { id: "url", rotulo: "Endereço do Rastro", tipo: "url", exemplo: "http://127.0.0.1:4310" },
           { id: "token", rotulo: "Token do Rastro", secreto: true, dica: "O mesmo RASTRO_TOKEN do servicos/rastro/.env." },
+        ],
+      },
+      {
+        id: "google_places",
+        nome: "Google Places API",
+        resumo: "Busca oficial no Google Maps em 1–2 s, sem abrir Chromium. Já traz telefone, site, nota e coordenadas.",
+        ondePegar: { texto: "Google Cloud → Places API (New) → Credenciais", link: "https://console.cloud.google.com/apis/credentials" },
+        campos: [
+          { id: "apiKey", rotulo: "API key do Google Places", secreto: true, exemplo: "AIzaSy…" },
+        ],
+      },
+      {
+        id: "serper",
+        nome: "Serper (Google Maps API)",
+        resumo: "Busca rápida no Google Maps via HTTP (1–2 s, sem Chromium). Tem créditos grátis pra começar.",
+        ondePegar: { texto: "Serper → API Key", link: "https://serper.dev/api-key" },
+        campos: [
+          { id: "apiKey", rotulo: "API key do Serper", secreto: true, exemplo: "a1b2c3…" },
+        ],
+      },
+      {
+        id: "osm",
+        nome: "OpenStreetMap (grátis, sem Chromium)",
+        resumo: "100% grátis via Overpass API, sem chave e sem Chromium. Instantâneo no mapa, mas no Brasil tem menos telefones e sem notas do Google.",
+        campos: [
+          { id: "servidor", rotulo: "Servidor Overpass (opcional)", tipo: "url", opcional: true, exemplo: "https://overpass-api.de/api/interpreter", dica: "Deixe em branco para usar o servidor público padrão." },
         ],
       },
     ],
@@ -173,6 +201,205 @@ export const GRUPOS: Grupo[] = [
         campos: [
           { id: "apiKey", rotulo: "API key", secreto: true, exemplo: "re_…" },
           { id: "remetente", rotulo: "Remetente", tipo: "email", exemplo: "Garimpo <avisos@seudominio.com>", dica: "Domínio verificado no Resend. Para testar: onboarding@resend.dev" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "ia",
+    nome: "IA",
+    pergunta: "Qual IA escreve as respostas das conversas?",
+    multiplo: true,
+    provedores: [
+      {
+        id: "anthropic",
+        nome: "Claude (Anthropic)",
+        resumo: "Escreve como gente, segue bem as skills e a lista negra. O mais seguro para conversa de venda.",
+        ondePegar: { texto: "Console da Anthropic → API keys", link: "https://console.anthropic.com/settings/keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-ant-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "claude-sonnet-5-5", sugestoes: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], dica: "Haiku é o mais barato; Sonnet é o equilíbrio." },
+        ],
+      },
+      {
+        id: "openai",
+        nome: "ChatGPT (OpenAI)",
+        resumo: "Os modelos GPT pela API da OpenAI.",
+        ondePegar: { texto: "OpenAI → API keys", link: "https://platform.openai.com/api-keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "gpt-5-mini", sugestoes: ["gpt-5-mini", "gpt-5", "gpt-4.1"] },
+        ],
+      },
+      {
+        id: "google",
+        nome: "Gemini (Google)",
+        resumo: "Gemini pelo Google AI Studio. Tem cota grátis para começar.",
+        ondePegar: { texto: "Google AI Studio → Get API key", link: "https://aistudio.google.com/apikey" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "AIza…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "gemini-2.5-flash", sugestoes: ["gemini-2.5-flash", "gemini-2.5-pro"] },
+        ],
+      },
+      {
+        id: "xai",
+        nome: "Grok (xAI)",
+        resumo: "Os modelos Grok pela API da xAI.",
+        ondePegar: { texto: "console.x.ai → API keys", link: "https://console.x.ai" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "xai-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "grok-4.3", sugestoes: ["grok-4.3", "grok-4.7"] },
+        ],
+      },
+      {
+        id: "deepseek",
+        nome: "DeepSeek",
+        resumo: "Barato e bom em português. Não lê imagem.",
+        ondePegar: { texto: "DeepSeek → API keys", link: "https://platform.deepseek.com/api_keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "deepseek-v4-flash", sugestoes: ["deepseek-v4-flash", "deepseek-v4-pro"] },
+        ],
+      },
+      {
+        id: "openrouter",
+        nome: "OpenRouter",
+        resumo: "Uma chave só para Claude, GPT, Gemini, Llama e centenas de outros.",
+        ondePegar: { texto: "OpenRouter → Keys", link: "https://openrouter.ai/settings/keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-or-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "anthropic/claude-sonnet-5.5", sugestoes: ["anthropic/claude-sonnet-5.5", "openai/gpt-5-mini", "google/gemini-2.5-flash"] },
+        ],
+      },
+      {
+        id: "compativel",
+        nome: "Outra (compatível com OpenAI)",
+        resumo: "Qualquer endpoint /chat/completions: Groq, Ollama, LM Studio, Together, um servidor seu.",
+        campos: [
+          { id: "url", rotulo: "Endereço base", tipo: "url", exemplo: "http://127.0.0.1:11434/v1", dica: "Até o /v1 (sem /chat/completions)." },
+          { id: "chave", rotulo: "Chave de API", secreto: true, opcional: true, dica: "Ollama e LM Studio não pedem." },
+          { id: "modelo", rotulo: "Modelo", exemplo: "llama3.3" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "transcricao",
+    nome: "Transcrição",
+    pergunta: "Quem transforma os áudios recebidos em texto?",
+    multiplo: true,
+    provedores: [
+      {
+        id: "groq",
+        nome: "Groq (Whisper)",
+        resumo: "Whisper large v3 turbo: transcreve um áudio de 1 min em menos de 1 s, quase de graça.",
+        ondePegar: { texto: "Groq Console → API Keys", link: "https://console.groq.com/keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "gsk_…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "whisper-large-v3-turbo", sugestoes: ["whisper-large-v3-turbo", "whisper-large-v3"], opcional: true },
+        ],
+      },
+      {
+        id: "elevenlabs",
+        nome: "ElevenLabs (Scribe)",
+        resumo: "Scribe v2: o mais preciso em português com sotaque e barulho de fundo. Mesma chave da voz.",
+        ondePegar: { texto: "ElevenLabs → Developers → API Keys", link: "https://elevenlabs.io/app/developers/api-keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk_…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "scribe_v2", sugestoes: ["scribe_v2", "scribe_v1"], opcional: true },
+        ],
+      },
+      {
+        id: "openai",
+        nome: "OpenAI",
+        resumo: "gpt-transcribe da OpenAI. Bom e simples se você já tem a chave.",
+        ondePegar: { texto: "OpenAI → API keys", link: "https://platform.openai.com/api-keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-…" },
+          { id: "modelo", rotulo: "Modelo", exemplo: "gpt-transcribe", sugestoes: ["gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"], opcional: true },
+        ],
+      },
+      {
+        id: "deepgram",
+        nome: "Deepgram",
+        resumo: "Nova-3, rápido e com crédito grátis na criação da conta.",
+        ondePegar: { texto: "Deepgram Console → API Keys", link: "https://console.deepgram.com" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true },
+          { id: "modelo", rotulo: "Modelo", exemplo: "nova-3", opcional: true },
+        ],
+      },
+      {
+        id: "compativel",
+        nome: "Whisper próprio",
+        resumo: "Um servidor seu compatível com /audio/transcriptions (faster-whisper-server, LocalAI, Speaches).",
+        campos: [
+          { id: "url", rotulo: "Endereço base", tipo: "url", exemplo: "http://127.0.0.1:8000/v1" },
+          { id: "chave", rotulo: "Chave de API", secreto: true, opcional: true },
+          { id: "modelo", rotulo: "Modelo", exemplo: "Systran/faster-whisper-large-v3", opcional: true },
+        ],
+      },
+    ],
+  },
+  {
+    id: "voz",
+    nome: "Voz",
+    pergunta: "Quem fala quando o sistema manda áudio?",
+    multiplo: true,
+    provedores: [
+      {
+        id: "local",
+        nome: "Voz grátis (no seu computador)",
+        resumo: "5 vozes em português que rodam na sua máquina: sem chave, sem token, sem custo. Roda o serviço servicos/voz junto.",
+        servico: "servicos/voz",
+        campos: [
+          { id: "url", rotulo: "Endereço do serviço", tipo: "url", exemplo: "http://127.0.0.1:4330" },
+          { id: "token", rotulo: "Token do serviço", secreto: true, dica: "O mesmo VOZ_TOKEN do servicos/voz/.env (o setup gera os dois iguais)." },
+          { id: "voz", rotulo: "Voz", exemplo: "dii", sugestoes: ["dii", "faber", "jeff", "cadu", "miro"], dica: "dii: feminina · faber: masculina aguda · jeff: média · cadu: grave · miro: bem grave." },
+          { id: "velocidade", rotulo: "Velocidade", opcional: true, exemplo: "1.0", sugestoes: ["0.9", "1.0", "1.1", "1.2"] },
+        ],
+      },
+      {
+        id: "elevenlabs",
+        nome: "ElevenLabs",
+        resumo: "A voz mais natural em português. Use uma voz da biblioteca ou clone a sua.",
+        ondePegar: { texto: "ElevenLabs → Developers → API Keys", link: "https://elevenlabs.io/app/developers/api-keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk_…" },
+          { id: "voz", rotulo: "ID da voz", exemplo: "JBFqnCBsd6RMkjVDRZzb", dica: "Em Voices → ⋯ → Copy voice ID. O teste lista as vozes da sua conta." },
+          { id: "modelo", rotulo: "Modelo", exemplo: "eleven_v3", sugestoes: ["eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5"], opcional: true, dica: "v3 é o mais expressivo; flash é o mais rápido e barato." },
+        ],
+      },
+      {
+        id: "openai",
+        nome: "OpenAI",
+        resumo: "Vozes prontas da OpenAI. Mais barato, menos natural em português.",
+        ondePegar: { texto: "OpenAI → API keys", link: "https://platform.openai.com/api-keys" },
+        campos: [
+          { id: "chave", rotulo: "Chave de API", secreto: true, exemplo: "sk-…" },
+          { id: "voz", rotulo: "Voz", exemplo: "coral", sugestoes: ["coral", "nova", "shimmer", "alloy", "ash", "sage", "verse", "onyx"] },
+          { id: "modelo", rotulo: "Modelo", exemplo: "gpt-4o-mini-tts", opcional: true },
+          { id: "jeito", rotulo: "Jeito de falar", opcional: true, exemplo: "Fale como um brasileiro simpático, sem pressa." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "publicacao",
+    nome: "Publicação",
+    pergunta: "Onde as prévias ficam no ar?",
+    multiplo: false,
+    provedores: [
+      {
+        id: "cloudflare_pages",
+        nome: "Cloudflare Pages",
+        resumo: "Cada prévia vira um site próprio em seu-projeto.pages.dev, grátis, rápido e no ar mesmo com o seu computador desligado.",
+        ondePegar: { texto: "Cloudflare → criar token com Cloudflare Pages: Edit (abre já preenchido)", link: "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%5D&name=Garimpo%20-%20pr%C3%A9vias" },
+        campos: [
+          { id: "accountId", rotulo: "Account ID", exemplo: "0123456789abcdef0123456789abcdef", dica: "Na página inicial do Cloudflare, menu ⋯ da conta → Copy account ID (ou na lateral de Workers & Pages)." },
+          { id: "apiToken", rotulo: "API token", secreto: true, dica: "Account → Cloudflare Pages → Edit. Veja o passo a passo acima." },
+          { id: "projeto", rotulo: "Nome do projeto", exemplo: "garimpo-previas", opcional: true, dica: "Letras minúsculas, números e hífen. Se não existir, o Garimpo cria. Vazio = garimpo-previas." },
+          { id: "automatico", rotulo: "Publicar sozinho cada prévia nova", tipo: "booleano", opcional: true },
         ],
       },
     ],

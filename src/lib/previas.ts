@@ -3,7 +3,10 @@ import "server-only";
 import { aleatorio } from "@/lib/cripto";
 import { configGeral, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
+import { ramoEstudioDe } from "@/lib/estudio/escolha";
+import { montarPagina, ramoDoEstudio } from "@/lib/estudio/pagina";
 import { aplicarTrocas, preencher, valoresDoNegocio, type Troca } from "@/lib/modelos";
+import { garantirModelosProntos } from "@/lib/semente";
 import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 
 const slugDe = (nome: string) =>
@@ -14,6 +17,17 @@ const slugDe = (nome: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 40) || "previa";
+
+/** O modelo do Estúdio para o ramo do negócio, quando ninguém escolheu um. */
+export async function modeloDoRamo(negocioId: string): Promise<string> {
+  const n = await db.negocio.findUnique({ where: { id: negocioId }, select: { nome: true, categoria: true } });
+  if (!n) throw new Error("Negócio não encontrado.");
+  const ramo = ramoEstudioDe(n.categoria, n.nome);
+  await garantirModelosProntos();
+  const m = ramo && (await db.modelo.findUnique({ where: { slug: `estudio-${ramo}` }, select: { id: true, ativo: true } }));
+  if (!m || !m.ativo) throw new Error("O Estúdio não tem modelo para esse ramo. Escolha um modelo em GET /api/v1/modelos e mande o modeloId.");
+  return m.id;
+}
 
 export async function gerarPrevia(negocioId: string, modeloId: string, valores: Record<string, string>, autor: Autor) {
   const [n, m, geral] = await Promise.all([
@@ -35,11 +49,35 @@ export async function gerarPrevia(negocioId: string, modeloId: string, valores: 
   });
   await registrarEvento({ negocioId: n.id, ...autor, tipo: "PREVIA_GERADA", texto: `Prévia gerada com o modelo "${m.nome}"` });
   await avancarEtapa(n.id, "PREVIA_PRONTA", autor);
+  // Cloudflare Pages com "publicar sozinho": a prévia já nasce no ar lá (falha não impede a prévia local).
+  try {
+    const cf = await import("@/lib/cloudflare-pages");
+    if ((await cf.configPages())?.automatico) {
+      const { link } = await cf.publicarPrevia(previa.id);
+      return { ...previa, linkPublico: link };
+    }
+  } catch (e) {
+    await registrarEvento({ negocioId: n.id, ...autor, tipo: "NOTA", texto: `Não publiquei a prévia no Cloudflare: ${e instanceof Error ? e.message : String(e)}` }).catch(() => null);
+  }
   return previa;
 }
 
 export async function linkDaPrevia(slug: string, req?: Request) {
-  return `${await enderecoPublico(req)}/p/${slug}`;
+  // Publicada no Cloudflare Pages: o cliente recebe o link de lá.
+  const p = await db.previa.findUnique({ where: { slug }, select: { linkPublico: true } });
+  return p?.linkPublico || `${await enderecoPublico(req)}/p/${slug}`;
+}
+
+/** Null se o sistema não tem endereço público: um link de localhost não abre no celular de ninguém. Vale por pelo menos uma semana: a prévia perto de vencer (ou vencida) ganha prazo novo. */
+export async function linkValido(p: { id: string; slug: string; expiraEm: Date }): Promise<{ link: string; ate: Date } | null> {
+  const link = await linkDaPrevia(p.slug);
+  if (!/^https:\/\/[^/]*\.[a-z]/i.test(link)) return null;
+  let ate = p.expiraEm;
+  if (ate.getTime() < Date.now() + 7 * 86_400_000) {
+    ate = new Date(Date.now() + Math.max(8, (await configGeral()).validadePreviaDias) * 86_400_000);
+    await db.previa.update({ where: { id: p.id }, data: { expiraEm: ate } });
+  }
+  return { link, ate };
 }
 
 /** HTML final da prévia (null se não existe; "expirada" depois do prazo). */
@@ -62,5 +100,6 @@ export async function renderizarPrevia(slug: string, contarVisita = false): Prom
   }
   const base = valoresDoNegocio(p.negocio);
   const valores = { ...base, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== "")) };
-  return preencher(aplicarTrocas(p.modelo.html, trocas), valores);
+  const ramo = ramoDoEstudio(p.modelo.html);
+  return ramo ? montarPagina(ramo, valores) : preencher(aplicarTrocas(p.modelo.html, trocas), valores);
 }

@@ -31,6 +31,8 @@ export const AGENTES: Record<string, string> = {
   CHECKOUT: "Checkout",
   VOCE: "Você",
   AGENTE: "Agente",
+  IA: "IA",
+  REGUA: "Régua",
 };
 
 export const brl = (centavos: number | null | undefined) =>

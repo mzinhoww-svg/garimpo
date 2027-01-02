@@ -1,0 +1,12 @@
+.git
+node_modules
+servicos/*/node_modules
+servicos/whatsapp/.sessao
+servicos/rastro/.local
+servicos/voz/.vozes
+.next
+dados
+.env
+.env.*
+servicos/*/.env
+src/generated

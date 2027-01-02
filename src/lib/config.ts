@@ -1,7 +1,10 @@
 import "server-only";
+import { OFERTA_PADRAO, type Oferta } from "@/lib/oferta";
+import { PRECOS_PADRAO, type ConfigPrecos } from "@/lib/precos-regras";
 
 import { cifrar, decifrar } from "@/lib/cripto";
 import { GRUPOS, provedor, type GrupoId } from "@/lib/catalogo";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
 /**
@@ -14,16 +17,18 @@ import { db } from "@/lib/db";
 
 export type Valores = Record<string, string | boolean | string[]>;
 
-async function lerBruto(chave: string): Promise<string | null> {
-  return (await db.config.findUnique({ where: { chave } }))?.valor ?? null;
+type Cliente = Prisma.TransactionClient | typeof db;
+
+async function lerBruto(chave: string, c: Cliente = db): Promise<string | null> {
+  return (await c.config.findUnique({ where: { chave } }))?.valor ?? null;
 }
 
-async function gravar(chave: string, valor: string) {
-  await db.config.upsert({ where: { chave }, update: { valor }, create: { chave, valor } });
+async function gravar(chave: string, valor: string, c: Cliente = db) {
+  await c.config.upsert({ where: { chave }, update: { valor }, create: { chave, valor } });
 }
 
-async function lerJson<T>(chave: string, padrao: T): Promise<T> {
-  const v = await lerBruto(chave);
+async function lerJson<T>(chave: string, padrao: T, c: Cliente = db): Promise<T> {
+  const v = await lerBruto(chave, c);
   if (!v) return padrao;
   try {
     return { ...padrao, ...JSON.parse(v) };
@@ -41,6 +46,7 @@ async function lerJson<T>(chave: string, padrao: T): Promise<T> {
 function doAmbiente(g: GrupoId, p: string): Valores | null {
   if (g === "rastro" && p === "rastro" && process.env.RASTRO_TOKEN) return { url: process.env.RASTRO_URL || "http://127.0.0.1:4310", token: process.env.RASTRO_TOKEN };
   if (g === "whatsapp" && p === "baileys" && process.env.WHATSAPP_TOKEN) return { url: process.env.WHATSAPP_URL || "http://127.0.0.1:4320", token: process.env.WHATSAPP_TOKEN };
+  if (g === "voz" && p === "local" && process.env.VOZ_TOKEN) return { url: process.env.VOZ_URL || "http://127.0.0.1:4330", token: process.env.VOZ_TOKEN, voz: "dii", velocidade: "1.0" };
   return null;
 }
 
@@ -58,7 +64,7 @@ export async function integracao(g: GrupoId, p: string): Promise<Valores | null>
 
 /** Provedor ativo e os valores dele; null quando nada está ligado. */
 export async function ativo(g: GrupoId): Promise<{ id: string; valores: Valores } | null> {
-  const padrao = GRUPOS.find((x) => x.id === g)!.multiplo ? (g === "whatsapp" && process.env.WHATSAPP_TOKEN ? "baileys" : null) : GRUPOS.find((x) => x.id === g)!.provedores[0].id;
+  const padrao = GRUPOS.find((x) => x.id === g)!.multiplo ? (g === "rastro" && process.env.RASTRO_TOKEN ? "rastro" : g === "whatsapp" && process.env.WHATSAPP_TOKEN ? "baileys" : g === "voz" && process.env.VOZ_TOKEN ? "local" : null) : GRUPOS.find((x) => x.id === g)!.provedores[0].id;
   const id = (await lerBruto(`ativo.${g}`)) ?? padrao;
   if (!id) return null;
   const valores = await integracao(g, id);
@@ -107,10 +113,10 @@ export async function resumoIntegracoes() {
     r[g.id] = { ativo: ativos.find((a) => a.chave === `ativo.${g.id}`)?.valor ?? null, provedores: {} };
     if (!g.multiplo && linhas.some((l) => l.chave === `integracao.${g.id}.${g.provedores[0].id}`)) r[g.id].ativo = g.provedores[0].id;
   }
-  for (const [g, p] of [["rastro", "rastro"], ["whatsapp", "baileys"]] as [GrupoId, string][]) {
+  for (const [g, p] of [["rastro", "rastro"], ["whatsapp", "baileys"], ["voz", "local"]] as [GrupoId, string][]) {
     const amb = doAmbiente(g, p);
     if (!amb || linhas.some((l) => l.chave === `integracao.${g}.${p}`)) continue;
-    r[g].provedores[p] = { url: { id: "url", preenchido: true, mostra: String(amb.url) }, token: { id: "token", preenchido: true, mostra: `••••${String(amb.token).slice(-4)} (.env)` } };
+    r[g].provedores[p] = { url: { id: "url", preenchido: true, mostra: String(amb.url) }, token: { id: "token", preenchido: true, mostra: `••••${String(amb.token).slice(-4)} (.env)` }, ...(amb.voz ? { voz: { id: "voz", preenchido: true, mostra: String(amb.voz) } } : {}) };
     if (!r[g].ativo) r[g].ativo = p;
   }
   for (const l of linhas) {
@@ -155,16 +161,75 @@ export const CONVERSA_PADRAO: ConfigConversa = {
   proximoEnvioEm: null,
 };
 
-export const configConversa = () => lerJson("conversa", CONVERSA_PADRAO);
-export async function salvarConversa(c: Partial<ConfigConversa>) {
-  await gravar("conversa", JSON.stringify({ ...(await configConversa()), ...c }));
+export const configConversa = (c: Cliente = db) => lerJson("conversa", CONVERSA_PADRAO, c);
+export async function salvarConversa(c: Partial<ConfigConversa>, tx?: Prisma.TransactionClient) {
+  if (tx) return gravar("conversa", JSON.stringify({ ...(await configConversa(tx)), ...c }), tx);
+  // Mesma tranca do envio: mudar uma trava não apaga o horário que um envio acabou de marcar.
+  await db.$transaction(async (t) => {
+    await trancarEnvio(t);
+    await salvarConversa(c, t);
+  });
 }
+
+/**
+ * Uma reserva de envio por vez. Gravar esta linha segura as outras transações
+ * até esta terminar, no SQLite e no Postgres.
+ */
+export async function trancarEnvio(tx: Prisma.TransactionClient) {
+  await gravar("trancaEnvio", new Date().toISOString(), tx);
+}
+
+/** Régua de comunicação (página Régua). Nasce desligada. */
+export type ConfigRegua = {
+  ligada: boolean;
+  /** Primeira vez que foi ligada: conta as semanas do ritmo. */
+  ligadaEm: string | null;
+  /** Quantas mensagens saem só depois de o dono aprovar uma a uma. */
+  revisar: number;
+  /** Limite por dia na 1ª, na 2ª e da 3ª semana em diante. */
+  ritmo: number[];
+  /** Quantos degraus do ritmo já foram aplicados ao limite por dia. */
+  degrau: number;
+  /** Parte do limite por dia que pode ser contato novo, em %. */
+  novosPct: number;
+  intervaloMinSeg: number;
+  intervaloMaxSeg: number;
+  proximoToqueEm: string | null;
+  /** Religada depois de uma parada: os pedidos para parar de antes disso não contam de novo. */
+  contarDesde: string | null;
+  /** Por que ela se desligou sozinha. */
+  parada: { motivo: string; em: string } | null;
+};
+export const REGUA_PADRAO: ConfigRegua = { ligada: false, ligadaEm: null, revisar: 20, ritmo: [20, 30, 40], degrau: 0, novosPct: 30, intervaloMinSeg: 180, intervaloMaxSeg: 480, proximoToqueEm: null, contarDesde: null, parada: null };
+export const configRegua = (c: Cliente = db) => lerJson("regua", REGUA_PADRAO, c);
+export async function salvarRegua(c: Partial<ConfigRegua>, tx?: Prisma.TransactionClient) {
+  if (tx) return gravar("regua", JSON.stringify({ ...(await configRegua(tx)), ...c }), tx);
+  await db.$transaction(async (t) => {
+    await trancarEnvio(t);
+    await salvarRegua(c, t);
+  });
+}
+
+/** Preço cheio e os degraus de desconto (página Régua). */
+export const configPrecos = (c: Cliente = db) => lerJson<ConfigPrecos>("precos", PRECOS_PADRAO, c);
+export const salvarPrecos = async (c: Partial<ConfigPrecos>) => gravar("precos", JSON.stringify({ ...(await configPrecos()), ...c }));
+
+/** Aviso no WhatsApp pessoal do dono quando alguém precisa dele. */
+export type ConfigAvisos = { ligado: boolean; numero: string };
+export const configAvisos = () => lerJson<ConfigAvisos>("avisos", { ligado: false, numero: "" });
+export const salvarAvisos = async (c: Partial<ConfigAvisos>) => gravar("avisos", JSON.stringify({ ...(await configAvisos()), ...c }));
+
+/** Resumo das vendas no WhatsApp do dono, toda segunda. */
+export const configResumo = () => lerJson<{ ligado: boolean }>("resumoSemanal", { ligado: true });
+export const salvarResumo = (ligado: boolean) => gravar("resumoSemanal", JSON.stringify({ ligado }));
 
 // ---------------------------------------------------------------- geral
 
 export type ConfigGeral = { nomeSistema: string; appUrl: string; validadePreviaDias: number };
 export const GERAL_PADRAO: ConfigGeral = { nomeSistema: "Garimpo", appUrl: "", validadePreviaDias: 30 };
 export const configGeral = () => lerJson("geral", GERAL_PADRAO);
+export const configOferta = async () => ({ ...OFERTA_PADRAO, ...(await lerJson("oferta", OFERTA_PADRAO)) });
+export const salvarOferta = (o: Oferta) => gravar("oferta", JSON.stringify(o));
 export async function salvarGeral(c: Partial<ConfigGeral>) {
   await gravar("geral", JSON.stringify({ ...(await configGeral()), ...c }));
 }

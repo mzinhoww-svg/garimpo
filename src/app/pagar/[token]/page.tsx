@@ -43,7 +43,7 @@ export default async function Pagar({ params, searchParams }: { params: Promise<
                 <p className="text-[18px] font-semibold text-ok">Pagamento confirmado</p>
                 <p className="mt-1 text-[14px] text-tinta-3">Obrigado! Pode fechar esta página.</p>
               </div>
-            ) : c.status === "CANCELADA" || vencida ? (
+            ) : c.status === "CANCELADA" || c.status === "SUBSTITUIDA" || vencida ? (
               <p className="text-center text-[15px] text-tinta-2">Este link {vencida ? "venceu" : "foi cancelado"}. Peça um novo para quem enviou.</p>
             ) : c.provedor === "mercadopago" ? (
               <div className="flex flex-col gap-3">

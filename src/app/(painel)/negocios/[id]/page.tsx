@@ -1,23 +1,31 @@
 import { CampoCidade } from "@/components/campo-cidade";
-import { AtSign, ExternalLink, Globe, MapPin, Phone, Star } from "lucide-react";
+import { AtSign, Cloud, ExternalLink, Globe, MapPin, Phone, Star, UserRound } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { anotar, apagarNegocio, criarPrevia, editarNegocio, mudarEtapa, novaCobranca, statusPrevia } from "@/acoes/operacao";
+import { anotar, anotarLigacao, apagarNegocio, criarPrevia, desfazerPreco, editarNegocio, mudarEtapa, novaCobranca, publicarPreviaNoPages, statusPrevia } from "@/acoes/operacao";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
 import { Icone } from "@/components/icones";
 import { Avatar, Campo, dataHora, quando, SeloEtapa } from "@/components/ui";
-import { ativo, enderecoPublico } from "@/lib/config";
+import { ativo, configPrecos, enderecoPublico } from "@/lib/config";
+import { configPages } from "@/lib/cloudflare-pages";
 import { db } from "@/lib/db";
 import { AGENTES, brl, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
+import { ramoEstudioDe } from "@/lib/estudio/escolha";
+import { ramoDoEstudio } from "@/lib/estudio/pagina";
+import { garantirModelosProntos } from "@/lib/semente";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
+import { precoDoNegocio } from "@/lib/precos";
+import { diaEHora, reais } from "@/lib/precos-regras";
+import { exigirUsuario } from "@/lib/sessao";
 import { numeroLegivel } from "@/lib/telefone";
 
 export const metadata = { title: "Negócio" };
 
 export default async function Negocio({ params }: { params: Promise<{ id: string }> }) {
+  await exigirUsuario();
   const { id } = await params;
   const n = await db.negocio.findUnique({
     where: { id },
@@ -28,9 +36,16 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
     },
   });
   if (!n) notFound();
-  const [modelos, base, checkout] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), ativo("checkout")]);
+  await garantirModelosProntos();
+  const [modelos, base, checkout, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, slug: true, html: true } }), enderecoPublico(), ativo("checkout"), configPages()]);
+  const preco = (await configPrecos()).ligado ? await precoDoNegocio(id) : null;
+  const pagesLigado = !!pages;
   const padrao = new Set<string>(VARIAVEIS.map((v) => v.id));
-  const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)) }));
+  const listaModelos = modelos.map((m) => ({ id: m.id, nome: m.nome, extras: marcacoes(m.html).filter((v) => !padrao.has(v)), estudio: !!ramoDoEstudio(m.html) }));
+  // O modelo do Estúdio do mesmo ramo vem escolhido.
+  const ramoEstudio = ramoEstudioDe(n.categoria, n.nome);
+  const doRamo = ramoEstudio && modelos.find((m) => m.slug === `estudio-${ramoEstudio}`)?.id;
+  if (doRamo) listaModelos.sort((a, b) => Number(b.id === doRamo) - Number(a.id === doRamo));
   const mensagens = n.eventos.filter((e) => e.tipo === "MENSAGEM_ENVIADA" || e.tipo === "RESPOSTA_RECEBIDA");
   const ultimas = mensagens.slice(0, 3).reverse();
   const etapaIdx = ordemEtapa(n.etapa);
@@ -161,7 +176,8 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
               {ultimas.length ? (
                 ultimas.map((m) => (
                   <p key={m.id} className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-[14px] ${m.tipo === "MENSAGEM_ENVIADA" ? "self-end rounded-br-md bg-acao text-acao-texto" : "self-start rounded-bl-md border border-linha bg-superficie"}`}>
-                    {m.texto}
+                    {m.midia === "audio" ? `🎤 ${m.transcricao ?? "mensagem de voz"}` : m.texto}
+                    {m.porIa && <span className="ml-1.5 text-[11px] opacity-70">✨ IA</span>}
                   </p>
                 ))
               ) : (
@@ -176,7 +192,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
             {n.previas.length ? (
               <ul className="escalonado grid gap-4 sm:grid-cols-2">
                 {n.previas.map((p) => {
-                  const link = `${base}/p/${p.slug}`;
+                  const link = p.linkPublico || `${base}/p/${p.slug}`;
                   const vencida = p.expiraEm < new Date();
                   return (
                     <li key={p.id} className="caixa overflow-hidden">
@@ -188,6 +204,11 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                           <p className="truncate text-[14px] font-semibold">{p.modelo.nome}</p>
                           <span className={`selo ${p.status === "APROVADA" ? "selo-ok" : p.status === "ENVIADA" ? "selo-info" : p.status === "DESCARTADA" || vencida ? "selo-erro" : ""}`}>{vencida ? "vencida" : p.status.toLowerCase()}</span>
                         </div>
+                        {p.linkPublico && (
+                          <a href={p.linkPublico} target="_blank" rel="noreferrer" className="link mt-1 block truncate text-[12px]">
+                            {p.linkPublico.replace(/^https:\/\//, "")} ↗
+                          </a>
+                        )}
                         <p className="mt-1 text-[12px] text-tinta-3">
                           {p.visitas} {p.visitas === 1 ? "visita" : "visitas"}
                           {p.vistaEm && ` · última ${quando(p.vistaEm)}`}
@@ -197,6 +218,13 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                             <ExternalLink className="h-3.5 w-3.5" /> Abrir
                           </a>
                           <Copiar texto={link} rotulo="Copiar link" />
+                          {pagesLigado && p.status !== "DESCARTADA" && !vencida && (
+                            <Form acao={publicarPreviaNoPages.bind(null, p.id)} className="contents">
+                              <Enviar className="btn btn-linha btn-sm" pendente="Publicando…">
+                                <Cloud className="h-3.5 w-3.5" /> {p.linkPublico ? "Atualizar no Cloudflare" : "Publicar no Cloudflare"}
+                              </Enviar>
+                            </Form>
+                          )}
                           {p.status === "RASCUNHO" && (
                             <form action={statusPrevia.bind(null, p.id, "ENVIADA")}>
                               <button className="btn btn-fantasma btn-sm">Enviada</button>
@@ -226,6 +254,14 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                 <input name="texto" className="campo" placeholder="Anotar algo sobre este negócio" />
                 <Enviar className="btn btn-linha">Anotar</Enviar>
               </Form>
+              <Form acao={anotarLigacao.bind(null, n.id)} limparAoSalvar className="mb-5">
+                <p className="mb-2 text-[13px] text-tinta-3">Ligou para este negócio?</p>
+                <div className="flex flex-wrap gap-2">
+                  <input name="texto" maxLength={1000} className="campo min-w-0 flex-1 basis-[220px]" placeholder="O que foi falado (opcional)" aria-label="O que foi falado na ligação" />
+                  <Enviar name="atendeu" value="0" className="btn btn-linha">Não atendeu</Enviar>
+                  <Enviar name="atendeu" value="1" className="btn btn-linha">Atendeu</Enviar>
+                </div>
+              </Form>
               <ol className="relative ml-1.5 border-l border-linha">
                 {n.eventos.map((e) => (
                   <li key={e.id} className="relative pb-4 pl-6 last:pb-0">
@@ -253,6 +289,12 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                   {n.telefone && n.telefone !== n.whatsapp && <span className="block text-[12px] text-tinta-3">Maps: {n.telefone}</span>}
                 </span>
               </li>
+              {n.contato && (
+                <li className="flex items-start gap-3">
+                  <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-tinta-3" />
+                  <span>Fala com {n.contato}</span>
+                </li>
+              )}
               {n.endereco && (
                 <li className="flex items-start gap-3">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-tinta-3" />
@@ -285,6 +327,19 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
             {n.observacoes && <p className="mt-4 rounded-xl bg-rebaixo/60 px-3.5 py-3 text-[14px] text-tinta-2">{n.observacoes}</p>}
           </section>
 
+          {preco && preco.feito >= 0 && (
+            <section className="caixa p-5">
+              <h2 className="text-[17px]">Preço</h2>
+              <p className="num mt-2 text-[24px] font-medium leading-none">{reais(preco.vigente.valor)}</p>
+              <p className="mt-2 text-[13px] text-tinta-3">
+                {preco.vigente.degrau ? (preco.vigente.validaAte ? `Oferta em vigor até ${diaEHora(preco.vigente.validaAte)}.` : "Combinado por você, sem prazo.") : preco.feito ? "O desconto oferecido já venceu." : "Preço cheio, já dito à pessoa."}
+              </p>
+              <form action={desfazerPreco.bind(null, n.id)} className="mt-3">
+                <Confirmar className="btn btn-linha btn-sm" texto="Desfazer mesmo?">Desfazer último preço</Confirmar>
+              </form>
+            </section>
+          )}
+
           {n.cobrancas.length > 0 && (
             <section className="caixa overflow-hidden">
               <h2 className="border-b border-linha px-5 py-3.5 text-[17px]">Cobranças</h2>
@@ -293,7 +348,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                   <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-[14px]">
                     <span className="min-w-0 flex-1 truncate">{c.titulo}</span>
                     <span className="num">{brl(c.valor)}</span>
-                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : c.status === "CANCELADA" ? "selo-erro" : "selo-alerta"}`}>{c.status.toLowerCase()}</span>
+                    <span className={`selo ${c.status === "PAGA" ? "selo-ok" : ["CANCELADA", "SUBSTITUIDA", "EXPIRADA"].includes(c.status) ? "" : "selo-alerta"}`}>{{ ABERTA: "aguardando", PENDENTE: "processando", PAGA: "paga", CANCELADA: "cancelada", SUBSTITUIDA: "trocada", EXPIRADA: "vencida" }[c.status] ?? c.status.toLowerCase()}</span>
                     <Copiar texto={`${base}/pagar/${c.token}`} rotulo="Link" />
                   </li>
                 ))}

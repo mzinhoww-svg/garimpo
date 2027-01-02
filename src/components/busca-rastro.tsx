@@ -7,8 +7,12 @@ import { useFormStatus } from "react-dom";
 
 import { adicionarLugar, buscarNoRastro } from "@/acoes/operacao";
 import { CampoCidade } from "@/components/campo-cidade";
+import { IconeFonte } from "@/components/fontes-rastro";
 import { Mascote } from "@/components/mascote";
 import type { Lugar } from "@/lib/rastro";
+import { classificarSite, temSiteProprio } from "@/lib/site";
+
+const NOME_FONTE: Record<string, string> = { rastro: "Rastro", google_places: "Google Places", serper: "Serper", osm: "OpenStreetMap" };
 
 const SUGESTOES = ["barbearia", "clínica de estética", "pet shop", "dentista", "advogado", "nutricionista", "academia", "restaurante"];
 
@@ -31,7 +35,7 @@ function Carregando() {
         <Mascote tamanho={72} estado="working" />
         <div>
           <p className="display text-[18px]">Garimpando no Google Maps…</p>
-          <p className="mt-1 text-[14px] text-tinta-3">O Rastro percorre o Maps como uma pessoa faria, um lugar por vez. Leva de 20 s a 1 min.</p>
+          <p className="mt-1 text-[14px] text-tinta-3">Todas as fontes ligadas procuram juntas e os repetidos viram um só. As APIs respondem em segundos; o Rastro percorre o Maps como uma pessoa e pode levar até 3 min.</p>
         </div>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -118,11 +122,39 @@ export function BuscaRastro() {
         </div>
       )}
       {estado?.mensagem && <p className={`mt-5 text-[14px] ${estado.ok ? "text-tinta-2" : "text-erro"}`}>{estado.mensagem}</p>}
+      {estado?.avisos && estado.avisos.length > 0 && (
+        <ul className="mt-3 space-y-1 text-[13px] text-alerta">
+          {estado.avisos.map((a) => (
+            <li key={a}>{a}</li>
+          ))}
+        </ul>
+      )}
       <Carregando />
       {estado?.lugares && estado.lugares.length > 0 && (
         <>
           <p className="mb-4 mt-10 text-[14px] text-tinta-3">
-            <b className="font-semibold text-tinta">{estado.lugares.length}</b> {estado.lugares.length === 1 ? "lugar encontrado" : "lugares encontrados"} · {estado.lugares.filter((l) => !l.site).length} sem site
+            <b className="font-semibold text-tinta">{estado.lugares.length}</b> {estado.lugares.length === 1 ? "lugar" : "lugares"} · {estado.lugares.filter((l) => !temSiteProprio(l.site)).length} sem site próprio
+            {estado.fontes && estado.fontes.length > 0 && (
+              <>
+                {" "}· de{" "}
+                <span className="inline-flex translate-y-[3px] items-center gap-1">
+                  {estado.fontes.map((f) => (
+                    <IconeFonte key={f} id={f} tamanho={12} />
+                  ))}
+                </span>{" "}
+                {estado.fontes.map((f) => NOME_FONTE[f] ?? f).join(", ")}
+              </>
+            )}
+            {estado.total ? (
+              <>
+                {" "}· {estado.total} guardados em{" "}
+                <Link href={estado.buscaId ? `/oportunidades?busca=${estado.buscaId}` : "/oportunidades"} className="link font-semibold">
+                  Oportunidades
+                </Link>{" "}
+                ({estado.novos ? `${estado.novos} ${estado.novos === 1 ? "novo" : "novos"}` : "nenhum novo"}
+                {estado.total - (estado.novos ?? 0) > 0 ? `, ${estado.total - (estado.novos ?? 0)} já ${estado.total - (estado.novos ?? 0) === 1 ? "estava" : "estavam"} lá` : ""})
+              </>
+            ) : null}
           </p>
           <ul className="escalonado grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {estado.lugares.map((l) => (
@@ -139,7 +171,8 @@ function Cartao({ lugar, cidade }: { lugar: Lugar & { jaTem: boolean }; cidade: 
   const [rodando, iniciar] = useTransition();
   const [feito, setFeito] = useState<{ id: string } | null>(null);
   const celular = !!lugar.telefone && /9\d{4}[-\s]?\d{4}/.test(lugar.telefone);
-  const quente = !lugar.site && (lugar.nota ?? 0) >= 4.5 && celular;
+  const site = classificarSite(lugar.site);
+  const quente = site.tipo !== "proprio" && (lugar.nota ?? 0) >= 4.5 && celular;
   return (
     <li className={`caixa caixa-viva flex flex-col p-5 ${quente ? "border-acao/50" : ""}`}>
       <div className="flex items-start justify-between gap-3">
@@ -157,12 +190,26 @@ function Cartao({ lugar, cidade }: { lugar: Lugar & { jaTem: boolean }; cidade: 
       {lugar.endereco && <p className="mt-3 line-clamp-2 text-[13px] text-tinta-2">{lugar.endereco}</p>}
       <div className="mt-4 flex flex-wrap gap-1.5">
         {quente && <span className="selo selo-acao">alvo quente</span>}
-        <span className={`selo ${lugar.site ? "" : "selo-ok"}`}>
-          <Globe className="h-3 w-3" /> {lugar.site ? "tem site" : "sem site"}
-        </span>
+        {site.tipo === "nenhum" ? (
+          <span className="selo selo-ok">
+            <Globe className="h-3 w-3" /> sem site
+          </span>
+        ) : (
+          <a href={site.url} target="_blank" rel="noopener noreferrer" title={site.url} className={`selo max-w-full ${site.tipo === "social" ? "selo-ok" : ""}`}>
+            <Globe className="h-3 w-3 shrink-0" />
+            <span className="truncate">{site.tipo === "social" ? `${site.rotulo} · ${site.exibicao}` : site.exibicao}</span>
+          </a>
+        )}
         <span className={`selo ${!lugar.telefone ? "selo-erro" : celular ? "" : "selo-alerta"}`}>
           <Phone className="h-3 w-3" /> {!lugar.telefone ? "sem telefone" : celular ? "celular" : "fixo"}
         </span>
+        {(lugar.fontes?.length ?? 0) > 0 && (
+          <span className="inline-flex items-center gap-1" title={`Achado por ${lugar.fontes!.map((f) => NOME_FONTE[f] ?? f).join(", ")}`}>
+            {lugar.fontes!.map((f) => (
+              <IconeFonte key={f} id={f} tamanho={11} />
+            ))}
+          </span>
+        )}
       </div>
       <div className="mt-auto pt-5">
         {feito ? (

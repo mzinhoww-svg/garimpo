@@ -3,10 +3,12 @@ import { z } from "zod";
 import { corpo, ok, rota } from "@/lib/api";
 import { db } from "@/lib/db";
 import { marcacoes } from "@/lib/modelos";
+import { garantirModelosProntos } from "@/lib/semente";
 
 export const dynamic = "force-dynamic";
 
 export const GET = rota(async () => {
+  await garantirModelosProntos();
   const ms = await db.modelo.findMany({ orderBy: { atualizadoEm: "desc" }, include: { _count: { select: { previas: true } } } });
   return ok({ modelos: ms.map((m) => ({ id: m.id, nome: m.nome, slug: m.slug, ativo: m.ativo, variaveis: [...new Set([...marcacoes(m.html), ...JSON.parse(m.trocas).map((t: { para: string }) => t.para)])], previas: m._count.previas, atualizadoEm: m.atualizadoEm })) });
 });
