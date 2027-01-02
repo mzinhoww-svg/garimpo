@@ -665,6 +665,18 @@ try {
     desligar();
     await api("POST", `/regua/${n.id}`, { acao: "pausar" });
   });
+  await prova("o texto usa o nome da página, também no que já esperava revisão", async () => {
+    const n = await parado();
+    db.prepare("update Previa set valores=? where negocioId=?").run(JSON.stringify({ nome: "Casa Azul" }), n.id);
+    regua({ revisar: 999 });
+    const texto = () => db.prepare("select texto from Regua where negocioId=? and estado='REVISAO'").get(n.id)?.texto;
+    assert.ok(await ate(() => texto()?.includes("Casa Azul")), "não usou o nome da página");
+    const { nome } = db.prepare("select nome from Negocio where id=?").get(n.id);
+    db.prepare("update Regua set texto=? where negocioId=?").run(`Oi! Viu o exemplo da ${nome}?`, n.id);
+    assert.ok(await ate(() => texto() === "Oi! Viu o exemplo da Casa Azul?"), "não trocou o que esperava");
+    desligar();
+    await api("POST", `/regua/${n.id}`, { acao: "pausar" });
+  });
   await prova("viu a prévia passa na frente; sem prévia, para e explica", async () => {
     const [comum, viu] = [await parado(), await parado()];
     const sem = await contatado(); envelhecer(sem, 4);
