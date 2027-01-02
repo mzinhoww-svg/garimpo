@@ -12,7 +12,7 @@ import { moverEtapa } from "@/lib/negocios";
 import { diaEHora, reais } from "@/lib/precos-regras";
 import { linkValido } from "@/lib/previas";
 import { fusoDe, FUSOS, type Horario } from "@/lib/regras";
-import { chaveDe, horaLocal, jaMandouLink, janelaAberta, LACUNA_DA_HORA, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, TEXTOS_JA_TEM_LINK, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
+import { chaveDe, horaLocal, jaMandouLink, janelaAberta, LACUNA_DA_HORA, nomeCurto, passouDoLimiteDeParadas, planejar, preencherTexto, RAMOS, ramoDe, SEQUENCIAS, TEXTOS_JA_TEM_LINK, type Fatos, type Lacunas, type Plano, type Sequencia } from "@/lib/regua-regras";
 import { emOrdem, revisarPasso, textosDaRegua, VIU } from "@/lib/regua-textos";
 import { temSiteProprio } from "@/lib/site";
 import { lerExtras, salvarTrava } from "@/lib/travas";
@@ -41,7 +41,7 @@ const SELECIONA = {
   regua: true,
   toques: { select: { id: true, sequencia: true, passo: true, ciclo: true, criadoEm: true } },
   eventos: { where: { tipo: { in: ["MENSAGEM_ENVIADA", "RESPOSTA_RECEBIDA"] } }, orderBy: { criadoEm: "asc" as const }, select: { tipo: true, texto: true, automatica: true, porIa: true, agente: true, criadoEm: true } },
-  previas: { where: { status: { not: "DESCARTADA" } }, orderBy: { criadoEm: "desc" as const }, select: { id: true, slug: true, expiraEm: true, criadoEm: true } },
+  previas: { where: { status: { not: "DESCARTADA" } }, orderBy: { criadoEm: "desc" as const }, select: { id: true, slug: true, valores: true, expiraEm: true, criadoEm: true } },
   ofertas: { select: { degrau: true, valor: true, validaAte: true, criadoEm: true } },
   cobrancas: { orderBy: { criadoEm: "desc" as const }, take: 5, select: { id: true, status: true, provedor: true, criadoEm: true, expiraEm: true, naoCaiuEm: true } },
 } satisfies Prisma.NegocioSelect;
@@ -130,6 +130,16 @@ async function ultimoAssunto(n: Linha): Promise<string> {
   }
 }
 
+function nomeDe(n: Linha): string {
+  let naPagina: unknown;
+  try {
+    naPagina = JSON.parse(n.previas[0]?.valores || "{}")?.nome;
+  } catch {
+    /* valores inválidos: fica o nome cadastrado */
+  }
+  return nomeCurto(n.nome, typeof naPagina === "string" ? naPagina : null);
+}
+
 type Pronto = { texto: string; mensagemId: string | null; versao: string | null };
 
 /** Escolhe a versão (a que funciona mais sai mais) e preenche. Se faltar algo nela (ex.: sem prévia), tenta a outra. */
@@ -145,14 +155,14 @@ async function escrever(n: Linha, { sequencia, passo, degrau }: { sequencia: Seq
   if (repetiria) opcoes.sort((a, b) => Number(temLink(a.texto)) - Number(temLink(b.texto)));
   for (const m of opcoes) {
     if (repetiria && sequencia === "SEM_RESPOSTA" && passo === 1 && temLink(m.texto)) {
-      const texto = preencherTexto(TEXTOS_JA_TEM_LINK[Math.floor(Math.random() * TEXTOS_JA_TEM_LINK.length)], { "negócio": n.nome });
+      const texto = preencherTexto(TEXTOS_JA_TEM_LINK[Math.floor(Math.random() * TEXTOS_JA_TEM_LINK.length)], { "negócio": nomeDe(n) });
       // Não é a versão A nem a B: fica fora da comparação entre elas.
       if (texto) return { texto, mensagemId: null, versao: null };
     }
     // Sem prévia, um texto que fala do exemplo prometeria o que não existe.
     if (!previa && /\bexemplo\b/i.test(m.texto)) continue;
     const valores: Lacunas = {
-      "negócio": n.nome,
+      "negócio": nomeDe(n),
       "destaque do ramo": RAMOS[ramoDe(n.categoria, n.nome)].destaque,
       link: previa?.link,
       validade: previa?.ate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: fusoDe(n) }),
@@ -278,6 +288,11 @@ export async function andarRegua(): Promise<void> {
   for (const { negocio: n } of fila) if ((n.regua?.estado === "REVISAO" || n.regua?.estado === "APROVADA") && vale.get(n.id) !== n.regua.chave) {
     await db.regua.updateMany({ where: { negocioId: n.id, chave: n.regua.chave }, data: { estado: "ATIVA", ...SEM_TEXTO } });
     n.regua = { ...n.regua, estado: "ATIVA", ...SEM_TEXTO };
+  }
+  // Texto à espera do seu sim, escrito antes do nome curto: troca só o nome.
+  for (const { negocio: n } of fila) if (n.regua?.estado === "REVISAO" && n.regua.texto?.includes(n.nome)) {
+    const curto = nomeDe(n);
+    if (!curto.includes(n.nome)) await db.regua.updateMany({ where: { negocioId: n.id, estado: "REVISAO", texto: n.regua.texto }, data: { texto: n.regua.texto.replaceAll(n.nome, curto) } });
   }
   // O limite vale para a régua mesmo com a trava desligada.
   const livres = conversa.limiteDia - (await enviosDeHoje());

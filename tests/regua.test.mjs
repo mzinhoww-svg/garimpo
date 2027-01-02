@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { dentroDoHorario, feriadoNacional, fusoDe } from "../src/lib/regras.ts";
-import { chaveDe, horaLocal, jaMandouLink, janelaAberta, lacunasEstranhas, passouDoLimiteDeParadas, planejar, preencherTexto, ramoDe, SEQUENCIAS, soConfirmou, TEXTOS, TEXTOS_JA_TEM_LINK, vaga } from "../src/lib/regua-regras.ts";
+import { chaveDe, horaLocal, jaMandouLink, janelaAberta, lacunasEstranhas, nomeCurto, passouDoLimiteDeParadas, planejar, preencherTexto, ramoDe, SEQUENCIAS, soConfirmou, TEXTOS, TEXTOS_JA_TEM_LINK, vaga } from "../src/lib/regua-regras.ts";
 
 const H = { ligado: true, inicio: "09:00", fim: "18:00", dias: [1, 2, 3, 4, 5] };
 // Horários em Cuiabá (UTC−4). 4/1/2027 é segunda.
@@ -163,6 +163,18 @@ test("quem já recebeu o link não recebe de novo", () => {
   for (const t of ["veja https://ex.pages.dev/loja-a", "veja https://ex.pages.dev/loja-a/ e me diga", "https://ex.pages.dev/loja-a.", "https://app.x/p/loja-a"]) assert.equal(jaMandouLink(["oi", t], link, slug), true, t);
   for (const t of ["oi", "https://ex.pages.dev/loja-a-2", "https://ex.pages.dev/loja-b", "https://app.x/p/loja-ab"]) assert.equal(jaMandouLink([t], link, slug), false, t);
   for (const t of TEXTOS_JA_TEM_LINK) assert.match(preencherTexto(t, { "negócio": "Loja" }), /^[^\[\]]+$/);
+});
+test("nome curto: o da página, ou o cadastrado até o separador", () => {
+  for (const [nome, pagina, certo] of [
+    ["Barbearia Modelo - Centro - 2ª Avenida", null, "Barbearia Modelo"],
+    ["Barbearia Modelo - Cabelo & Barba", "Modelo Barber", "Modelo Barber"],
+    ["Padaria Sol | Pães e Doces", "", "Padaria Sol"],
+    ["Mercado Bom (Loja 2)", null, "Mercado Bom"],
+    ["Hamburgueria Ponto-Chave", null, "Hamburgueria Ponto-Chave"],
+    ["Bar - Itapema", null, "Bar - Itapema"],
+    ["Armazém 270 - Empório", null, "Armazém 270"],
+    ["Empório Armazém", "Armazém 800", "Empório Armazém"],
+  ]) assert.equal(nomeCurto(nome, pagina), certo);
 });
 test("freio dos pedidos para parar: mais de 5%, com pelo menos 20 contatos", () => {
   assert.equal(passouDoLimiteDeParadas(19, 5), false); assert.equal(passouDoLimiteDeParadas(20, 1), false); assert.equal(passouDoLimiteDeParadas(20, 2), true);

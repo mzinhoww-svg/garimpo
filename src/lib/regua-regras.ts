@@ -290,6 +290,16 @@ function artigo(nome: string): "a" | "o" | "" {
   return "";
 }
 
+/** O nome como se fala dele: o da página de exemplo ou, sem ele, o do Google até o primeiro separador. */
+export function nomeCurto(nome: string, naPagina?: string | null): string {
+  const inteiro = nome.trim();
+  const cortado = inteiro.split(/\s+[-–—|•·]\s+|\s*[|(]/)[0].trim();
+  const curto = naPagina?.trim() || (cortado.length >= 5 ? cortado : inteiro);
+  // Número fora do começo do nome cadastrado seria lido como preço na hora de enviar.
+  const comeco = `${normalizar(inteiro)} `.startsWith(`${normalizar(curto)} `) && /\s/.test(curto);
+  return /[[\]\n]/.test(curto) || curto.length > 60 || (/\d/.test(curto) && !comeco) ? inteiro : curto;
+}
+
 /** Preenche o texto; null se faltar algum valor (a mensagem nunca sai com buraco). */
 export function preencherTexto(texto: string, valores: Lacunas, guardarHora = false): string | null {
   let falta = false;
